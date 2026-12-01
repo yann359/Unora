@@ -59,7 +59,7 @@ struct SongSelectionScreen: View {
             if (session.result?.songs.count ?? 0) > session.visibleCount { Button("显示更多结果") { session.showMore() } }
             if session.phase == .empty { Text("没有找到歌曲，请调整歌名、歌手或来源。") }
             if let result = session.result, !result.errors.isEmpty { Text(result.errors.joined(separator: "\n")).font(.caption).foregroundStyle(.secondary) }
-        }.navigationTitle(single ? "手动匹配" : "添加其他歌曲").navigationBarTitleDisplayMode(.inline)
+        }.musicListSurface().navigationTitle(single ? "手动匹配" : "添加其他歌曲").navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "歌曲名称或歌手")
             .onSubmit(of: .search) { search() }
             .onChange(of: query) { _, _ in search(debounce: true) }
@@ -137,7 +137,7 @@ struct PlaylistImportView: View {
                     VStack(alignment: .leading, spacing: 4) { Text(name); Text("尚未完成适用于本 App 的接口接入验证，请使用文件或文字导入。").font(.caption).foregroundStyle(.secondary) }
                 }
             }
-        }.navigationTitle("导入其他软件的歌单").navigationBarTitleDisplayMode(.inline)
+        }.musicListSurface().navigationTitle("导入其他软件的歌单").navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: $review) { PlaylistImportReviewScreen(service: service, onChange: onChange) }
             .fileImporter(isPresented: $filePicker, allowedContentTypes: [.commaSeparatedText, .plainText, .json, UTType(filenameExtension: "m3u") ?? .data, UTType(filenameExtension: "m3u8") ?? .data], allowsMultipleSelection: false) { result in
                 do {
@@ -178,7 +178,7 @@ private struct TextPlaylistImportScreen: View {
             }
             Button("读取并预览") { service.parse(text: text, format: "text", client: client); review = true }
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.utf8.count > 5 * 1024 * 1024 || service.busy)
-        }.navigationTitle("文本导入").navigationDestination(isPresented: $review) { PlaylistImportReviewScreen(service: service, onChange: onChange) }
+        }.musicListSurface().navigationTitle("文本导入").navigationDestination(isPresented: $review) { PlaylistImportReviewScreen(service: service, onChange: onChange) }
     }
 }
 
@@ -205,7 +205,7 @@ private struct PlatformPlaylistImportScreen: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-        }.navigationTitle(name).navigationDestination(isPresented: $review) { PlaylistImportReviewScreen(service: service, onChange: onChange) }
+        }.musicListSurface().navigationTitle(name).navigationDestination(isPresented: $review) { PlaylistImportReviewScreen(service: service, onChange: onChange) }
     }
 }
 
@@ -232,7 +232,7 @@ private struct AuthorizedPlaylistImportScreen: View {
             }
             if more && !values.isEmpty { Button("加载更多") { Task { await load() } }.disabled(loading) }
             if values.isEmpty && !loading && problem == nil { Text("当前账号没有可读取的歌单。") }
-        }.navigationTitle("选择平台歌单").task { if values.isEmpty { await load() } }
+        }.musicListSurface().navigationTitle("选择平台歌单").task { if values.isEmpty { await load() } }
             .navigationDestination(isPresented: $review) { PlaylistImportReviewScreen(service: service, onChange: onChange) }
     }
     private func load() async {
@@ -298,7 +298,7 @@ struct PlaylistImportReviewScreen: View {
                     }.disabled(service.busy || (row.committed && row.state == .matched))
                 }
             }
-        }.navigationTitle(service.draft.confirmed ? "导入结果" : "导入预览").navigationBarTitleDisplayMode(.inline)
+        }.musicListSurface().navigationTitle(service.draft.confirmed ? "导入结果" : "导入预览").navigationBarTitleDisplayMode(.inline)
             .confirmationDialog("将 \(service.draft.rows.filter { !$0.committed }.count) 首曲目追加到当前歌单？原有歌曲会保留；重复项将跳过，未匹配项仅保存信息。", isPresented: $confirm, titleVisibility: .visible) {
                 Button("确认导入") { service.commit(client: client, completed: onChange) }
             }

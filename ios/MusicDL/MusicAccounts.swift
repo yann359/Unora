@@ -241,7 +241,7 @@ final class MusicAccounts: ObservableObject {
         defer { appleChecking = false }
         guard nativeApple.status() == .authorized else {
             summaries["apple-system"] = MusicAccountSummary(connection: .failed,
-                detail: nativeApple.status() == .denied ? "系统音乐访问已拒绝。请打开系统设置，允许 MusicDL 访问媒体与 Apple Music，然后重新验证。" : "系统音乐权限尚未允许或受到设备限制。请重新申请；受限设备需由设备管理者解除限制。")
+                detail: nativeApple.status() == .denied ? "系统音乐访问已拒绝。请打开系统设置，允许 Unora 访问媒体与 Apple Music，然后重新验证。" : "系统音乐权限尚未允许或受到设备限制。请重新申请；受限设备需由设备管理者解除限制。")
             return
         }
         summaries["apple-system"] = MusicAccountSummary(connection: .unverified, detail: "已获得系统权限，正在验证个人音乐资料库…")

@@ -113,7 +113,7 @@ echo Building!
  -buildmode exe ^
  -o ../music-dl.apk ^
  -appid com.musicdl.app.util ^
- -name MusicDL ^
+ -name Unora ^
  -version %VERSION% ^
  -icon ../winres/icon_256x256.png ^
  -slice ^

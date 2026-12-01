@@ -138,7 +138,7 @@ struct MediaRepairScreen: View {
                 Section { Text("检测过程已记录到 Diagnostics/media-session.jsonl，不记录歌名、播放地址或账号凭证。")
                     .font(.caption).foregroundStyle(.secondary) }
             }
-        }.navigationTitle("灵动岛修复").navigationBarTitleDisplayMode(.inline)
+        }.musicListSurface().navigationTitle("灵动岛修复").navigationBarTitleDisplayMode(.inline)
     }
     private func resultSection(_ title: String, values: [String]) -> some View {
         Section(title) { ForEach(Array(values.enumerated()), id: \.offset) { _, value in Text(value).font(.subheadline) } }

@@ -1,17 +1,39 @@
 import SwiftUI
 
 struct SourceBrowserScreen: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var accounts: MusicAccounts
     @EnvironmentObject private var client: NativeClient
     var body: some View {
         List(client.sources, id: \.id) { source in
             NavigationLink { PlatformScreen(source: source) } label: {
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack { Text(source.name).font(.headline); Spacer(); AccountStatusLabel(summary: accounts.summary(source.id), pendingConfiguration: source.id == "spotify" && !accounts.spotifyConfigured) }
+                    let layout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                        : AnyLayout(HStackLayout(spacing: 8))
+                    layout {
+                        Text(source.name).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                        AccountStatusLabel(summary: accounts.summary(source.id), pendingConfiguration: source.id == "spotify" && !accounts.spotifyConfigured)
+                    }
                     Text(source.capabilityDescription).font(.caption).foregroundStyle(.secondary)
                 }.padding(.vertical, 6)
             }.accessibilityIdentifier("music-source-" + source.id)
-        }.navigationTitle("音乐来源").task { try? await client.loadCookies() }
+        }.musicListSurface().navigationTitle("音乐来源").task { try? await client.loadCookies() }
+    }
+}
+
+private struct SourceCollectionRow: View {
+    let name: String
+    let cover: String
+    let detail: String
+    var body: some View {
+        HStack(spacing: 12) {
+            CoverArt(url: cover, title: name, radius: 6).frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).font(.headline)
+                if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+        }.padding(.vertical, 2)
     }
 }
 
@@ -33,11 +55,11 @@ struct PlatformScreen: View {
             if loading { ProgressView("正在连接\(source.name)…") }
             if let problem { Section { Text(problem).font(.subheadline).foregroundStyle(.secondary); Button("重试") { Task { await load() } } } }
             if source.userPlaylists || source.id == "apple" { NavigationLink("我的平台歌单") { UserPlaylistsScreen(initialSource: source.id) } }
-            if !playlists.isEmpty { Section("推荐歌单") { ForEach(playlists, id: \.key) { item in NavigationLink(item.name) { CollectionDetailScreen(collection: item, kind: "playlist") } } } }
-            if !charts.isEmpty { Section("排行榜") { ForEach(charts, id: \.key) { item in NavigationLink(item.name) { SongDetailScreen(title: item.name, kind: "toplist", id: item.id, source: source.id, cover: item.cover) } } } }
+            if !playlists.isEmpty { Section("推荐歌单") { ForEach(playlists, id: \.key) { item in NavigationLink { CollectionDetailScreen(collection: item, kind: "playlist") } label: { SourceCollectionRow(name: item.name, cover: item.cover, detail: item.creator) } } } }
+            if !charts.isEmpty { Section("排行榜") { ForEach(charts, id: \.key) { item in NavigationLink { SongDetailScreen(title: item.name, kind: "toplist", id: item.id, source: source.id, cover: item.cover) } label: { SourceCollectionRow(name: item.name, cover: item.cover, detail: "") } } } }
             if !categories.isEmpty { Section("歌单分类") { ForEach(categories, id: \.key) { item in NavigationLink(item.name) { CategoryPlaylistsScreen(source: source.id, category: item) } } } }
             if !loading && playlists.isEmpty && charts.isEmpty && categories.isEmpty && problem == nil { NativeEmptyState(symbol: "music.note", title: "从搜索开始", detail: "这个来源没有声明可浏览的推荐或榜单能力。你仍可在搜索页选择它。") }
-        }.navigationTitle(source.name).task { await load() }
+        }.musicListSurface().navigationTitle(source.name).task { await load() }
     }
     private func load() async {
         guard !loading else { return }
@@ -85,7 +107,9 @@ struct UserPlaylistsScreen: View {
         VStack(spacing: 0) {
             Picker("音乐来源", selection: $source) {
                 ForEach(platforms) { Text($0.name).tag($0.id) }
-            }.pickerStyle(.menu)
+            }.pickerStyle(.menu).padding(.horizontal, MusicDesign.gutter)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            Divider()
             if source == "apple", let apple = platforms.first(where: { $0.id == "apple" }) {
                 if accounts.summary("apple").connection == .connected {
                     AppleMusicLibraryScreen()
@@ -98,7 +122,7 @@ struct UserPlaylistsScreen: View {
             } else {
                 legacyList
             }
-        }.navigationTitle("平台歌单")
+        }.musicListSurface().navigationTitle("平台歌单")
             .task { if source.isEmpty { source = initialSource.isEmpty ? (platforms.first?.id ?? "") : initialSource } }
             .task(id: source) { if source != "apple" { await load() } }
     }
@@ -106,7 +130,7 @@ struct UserPlaylistsScreen: View {
         List {
             if loading { ProgressView("正在读取账号歌单…") }
             if let problem { Text(problem).foregroundStyle(.secondary); NavigationLink("配置平台账号") { AccountsScreen() }; Button("重试") { Task { await load() } } }
-            ForEach(values, id: \.key) { value in NavigationLink(value.name) { CollectionDetailScreen(collection: value, kind: "playlist") } }
+            ForEach(values, id: \.key) { value in NavigationLink { CollectionDetailScreen(collection: value, kind: "playlist") } label: { SourceCollectionRow(name: value.name, cover: value.cover, detail: value.creator) } }
             if !values.isEmpty { Button("加载更多") { Task { await load(more: true) } }.disabled(loading) }
             if values.isEmpty && !loading && problem == nil { NativeEmptyState(symbol: "person.crop.circle", title: "还没有读取到歌单", detail: "先配置对应平台的账号，或选择其他音乐来源。") }
         }
@@ -141,9 +165,9 @@ struct CategoryPlaylistsScreen: View {
         List {
             if loading { ProgressView("正在读取分类…") }
             if let problem { Text(problem).foregroundStyle(.secondary); Button("重试") { Task { await load() } } }
-            ForEach(values, id: \.key) { value in NavigationLink(value.name) { CollectionDetailScreen(collection: value, kind: "playlist") } }
+            ForEach(values, id: \.key) { value in NavigationLink { CollectionDetailScreen(collection: value, kind: "playlist") } label: { SourceCollectionRow(name: value.name, cover: value.cover, detail: value.creator) } }
             if !values.isEmpty { Button("加载更多") { Task { await load(more: true) } }.disabled(loading) }
-        }.navigationTitle(category.name).task { await load() }
+        }.musicListSurface().navigationTitle(category.name).task { await load() }
     }
     private func load(more: Bool = false) async {
         guard !loading else { return }; loading = true; defer { loading = false }

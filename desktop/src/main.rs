@@ -31,7 +31,7 @@ enum DesktopEvent {
 }
 
 mod window_config {
-    pub const TITLE: &str = "music-dl-desktop-rust";
+    pub const TITLE: &str = "Unora";
     pub const WIDTH: f64 = 1280.0;
     pub const HEIGHT: f64 = 800.0;
 }
@@ -471,7 +471,7 @@ fn build_startup_error_page(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>music-dl-desktop-rust</title>
+  <title>Unora</title>
   <style>
     body {{
       margin: 0;

@@ -1,7 +1,7 @@
 #!/bin/bash
 
 echo "========================================"
-echo "Go Music DL - 启动脚本 (Linux/macOS)"
+echo "Unora - 启动脚本 (Linux/macOS)"
 echo "========================================"
 
 echo "设置 Go 环境..."

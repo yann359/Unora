@@ -311,9 +311,9 @@ final class NativeClient: ObservableObject {
     deinit { networkMonitor.cancel() }
 
     private var previewSongs: [Song] {
-        [Song(id: "preview-firstlight", source: "local", name: "第一缕晨光", artist: "澄音 · 界面样例", album: "慢慢听见", cover: "", duration: 248, extra: ""),
-         Song(id: "preview-city", source: "local", name: "沿着城市散步", artist: "澄音 · 界面样例", album: "慢慢听见", cover: "", duration: 213, extra: ""),
-         Song(id: "preview-moon", source: "local", name: "月光落在窗边", artist: "澄音 · 界面样例", album: "夜色留白", cover: "", duration: 276, extra: "")]
+        [Song(id: "preview-firstlight", source: "local", name: "第一缕晨光", artist: "Unora · 界面样例", album: "慢慢听见", cover: "", duration: 248, extra: ""),
+         Song(id: "preview-city", source: "local", name: "沿着城市散步", artist: "Unora · 界面样例", album: "慢慢听见", cover: "", duration: 213, extra: ""),
+         Song(id: "preview-moon", source: "local", name: "月光落在窗边", artist: "Unora · 界面样例", album: "夜色留白", cover: "", duration: 276, extra: "")]
     }
 
     /// Explicit screenshot/QA fixture only; never call during normal startup.
@@ -680,7 +680,7 @@ final class NativeClient: ObservableObject {
             if ProcessInfo.processInfo.arguments.contains("--ui-lyrics-duplicates") {
                 return "[00:00.00]作[00:00.50]曲：周杰伦[00:01.00]\n[00:01.00]编曲：林迈可[00:02.00]\n[00:02.00]作曲: 周杰伦\n[00:03.00]编曲：林迈可\n[00:04.00][00:06.00]重复副歌"
             }
-            return "[00:00.00]界面演示歌词 · 澄音\n[00:08.00]让忙碌慢一点\n[00:16.00]让声音陪着你\n[00:24.00]把此刻留给自己"
+            return "[00:00.00]界面演示歌词 · Unora\n[00:08.00]让忙碌慢一点\n[00:16.00]让声音陪着你\n[00:24.00]把此刻留给自己"
         }
         do { return try await request("lyric", params: ["song": try .encoded(song)])["text"].stringValue }
         catch is CancellationError { throw CancellationError() }

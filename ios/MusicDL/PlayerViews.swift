@@ -2,17 +2,20 @@ import SwiftUI
 import AVKit
 
 struct MiniPlayer: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.musicAccent) private var accent
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var audio: AudioEngine
     var body: some View {
         if let song = audio.currentSong {
-            HStack(spacing: 12) {
+            HStack(spacing: 6) {
                 Button { model.showPlayer = true } label: { HStack(spacing: 12) {
-                    CoverArt(url: song.cover, title: song.name, radius: 9).frame(width: 42, height: 42)
+                    CoverArt(url: song.cover, title: song.name, radius: 7).frame(width: 36, height: 36)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(song.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(audio.waiting ? "正在准备音频…" : song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        if !typeSize.isAccessibilitySize {
+                            Text(audio.waiting ? "正在准备音频…" : song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
                     Spacer(minLength: 4)
                 }.contentShape(Rectangle()) }
@@ -23,7 +26,7 @@ struct MiniPlayer: View {
                         }
                     })
                     .accessibilityLabel("展开播放器")
-                    .accessibilityHint("\(song.name)，\(song.artist)")
+                    .accessibilityValue("\(song.name)，\(song.artist)")
                     .accessibilityIdentifier("open-player")
                 Button { audio.togglePlayback() } label: {
                     Image(systemName: audio.showsPauseControl ? "pause.fill" : "play.fill").font(.title3).frame(width: 44, height: 44)
@@ -31,14 +34,17 @@ struct MiniPlayer: View {
                 }.buttonStyle(.plain).foregroundStyle(accent).accessibilityLabel(audio.showsPauseControl ? "暂停" : "播放")
                     .accessibilityValue(audio.isPlaying ? "正在播放" : audio.waiting ? "正在准备" : "已暂停")
                     .accessibilityIdentifier("mini-player-play-pause")
-                Button { audio.skip(1) } label: { Image(systemName: "forward.end.fill").font(.title3).frame(width: 40, height: 44) }
+                Button { audio.skip(1) } label: { Image(systemName: "forward.end.fill").font(.title3).frame(width: 44, height: 44) }
                     .buttonStyle(.plain).accessibilityLabel("下一首")
-            }.padding(.horizontal, 12).padding(.vertical, 6)
+            }.padding(.leading, 12).padding(.trailing, 6)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(MusicDesign.surface, in: Capsule())
         }
     }
 }
 
 struct FullPlayer: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.musicAccent) private var accent
     @EnvironmentObject private var audio: AudioEngine
     @EnvironmentObject private var model: AppModel
@@ -58,43 +64,49 @@ struct FullPlayer: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                MusicDesign.canvas(scheme)
-                LinearGradient(colors: CoverArt.palette(song?.name ?? "澄音").map { $0.opacity(scheme == .dark ? 0.4 : 0.13) }, startPoint: .topLeading, endPoint: .bottomTrailing)
+                MusicDesign.canvas(scheme).ignoresSafeArea()
                 ScrollView {
-                    VStack(spacing: 24) {
+                    let artSize = max(1, min(geometry.size.width - 2 * MusicDesign.gutter,
+                                             geometry.size.height * (typeSize.isAccessibilitySize ? 0.25 : 0.40), 410))
+                    VStack(spacing: MusicDesign.spacing) {
                         header
                         if page == 0 {
-                            CoverArt(url: song?.cover ?? "", title: song?.name ?? "澄音", radius: 30)
-                                .frame(width: min(geometry.size.width - 52, 370), height: min(geometry.size.width - 52, geometry.size.height * 0.43, 370))
-                                .shadow(color: .black.opacity(scheme == .dark ? 0.32 : 0.16), radius: 24, y: 16)
-                                .scaleEffect(audio.isPlaying || reduceMotion ? 1 : 0.94)
-                                .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.85), value: audio.isPlaying)
+                            CoverArt(url: song?.cover ?? "", title: song?.name ?? "", radius: 12)
+                                .frame(width: artSize, height: artSize)
+                                .shadow(color: .black.opacity(scheme == .dark ? 0.20 : 0.11), radius: 12, y: 5)
                         } else if page == 1 {
                             LyricsPane(lines: lyrics, position: audio.position, loading: lyricLoading, error: lyricError, retry: { lyricAttempt += 1 }) { audio.seek($0) }
                                 .frame(height: min(geometry.size.height * 0.43, 380))
                         } else {
                             QueuePane().frame(height: min(geometry.size.height * 0.43, 380))
                         }
-                        VStack(alignment: .leading, spacing: 14) {
-                            HStack(alignment: .center, spacing: 12) {
-                                VStack(alignment: .leading, spacing: 7) {
-                                    Text(song?.name ?? "选择一首喜欢的歌").font(.title2.bold()).lineLimit(2)
-                                    Text(song?.artist ?? "让声音陪着你").font(.body).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                                Spacer(minLength: 8)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "waveform")
+                                Text(audio.waiting ? "正在缓存" : sourceName)
+                                if client.isOfflinePreview { Text("· 界面样例") }
+                            }.font(.caption.weight(.semibold)).foregroundStyle(accent)
+
+                            let metadataLayout = typeSize.isAccessibilitySize
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+                            metadataLayout {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(song?.name ?? "未选择歌曲").font(.title2.bold())
+                                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                                    if let artist = song?.artist, !artist.isEmpty {
+                                        Text(artist).font(.body).foregroundStyle(.secondary)
+                                    }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
                                 if let song {
-                                    Button { model.perform { try await model.favorite(song) } } label: {
-                                        Image(systemName: "heart").font(.title3).frame(width: 44, height: 44)
-                                    }.buttonStyle(.plain).accessibilityLabel("收藏当前歌曲")
-                                    SongActions(song: song)
+                                    HStack(spacing: 2) {
+                                        Button { model.perform { try await model.favorite(song) } } label: {
+                                            Image(systemName: "heart").font(.title3).frame(width: 44, height: 44)
+                                        }.buttonStyle(.plain).accessibilityLabel("收藏当前歌曲")
+                                        SongActions(song: song)
+                                    }
                                 }
                             }
-                            HStack(spacing: 7) {
-                                Image(systemName: "waveform.path").font(.caption)
-                                Text(audio.waiting ? "正在缓存原音频" : (song?.source.uppercased() ?? "原生播放"))
-                                    .font(.caption.weight(.medium)).tracking(0.8)
-                                if client.isOfflinePreview { Text("· 界面样例").font(.caption) }
-                            }.foregroundStyle(.secondary)
                         }
                         VStack(spacing: 4) {
                             Slider(value: $draftPosition, in: 0...max(1, audio.duration > 0 ? audio.duration : Double(song?.duration ?? 0)), onEditingChanged: { editing in
@@ -106,11 +118,12 @@ struct FullPlayer: View {
                                 Text("−" + Self.time(max(0, audio.duration - audio.position)))
                             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
-                        HStack(spacing: 42) {
+                        HStack(spacing: 36) {
                             Button { audio.skip(-1) } label: { Image(systemName: "backward.end.fill").font(.system(size: 26)).frame(width: 48, height: 60) }.accessibilityLabel("上一首")
                             Button { audio.togglePlayback() } label: {
                                 Image(systemName: audio.showsPauseControl ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 36, weight: .medium)).frame(width: 78, height: 78)
+                                    .font(.system(size: 27, weight: .semibold)).frame(width: 64, height: 64)
+                                    .foregroundStyle(MusicDesign.onAccent).background(accent, in: Circle())
                                     .contentShape(Rectangle())
                             }.foregroundStyle(accent).accessibilityLabel(audio.showsPauseControl ? "暂停" : "播放")
                                 .accessibilityValue(audio.isPlaying ? "正在播放" : audio.waiting ? "正在准备" : "已暂停")
@@ -118,22 +131,33 @@ struct FullPlayer: View {
                             Button { audio.skip(1) } label: { Image(systemName: "forward.end.fill").font(.system(size: 26)).frame(width: 48, height: 60) }.accessibilityLabel("下一首")
                         }.buttonStyle(.plain).foregroundStyle(.primary)
                         controls
-                        Text(audio.message).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    }.padding(.horizontal, 26).padding(.top, 20).padding(.bottom, 28)
+                        if !audio.message.isEmpty {
+                            Text(audio.message).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        }
+                    }.frame(maxWidth: 560).frame(maxWidth: .infinity)
+                        .padding(.horizontal, MusicDesign.gutter).padding(.top, 12).padding(.bottom, 20)
                 }.scrollIndicators(.hidden)
-            }.ignoresSafeArea(edges: .bottom)
+            }
         }.onAppear { draftPosition = audio.position; rate = Double(audio.playbackRate) }
             .onChange(of: audio.position) { _, value in if !seeking { draftPosition = value } }
             .task(id: (song?.key ?? "") + ":\(lyricAttempt)") { await loadLyrics() }
             .accessibilityIdentifier("full-player")
     }
+    private var sourceName: String {
+        guard let source = song?.source, !source.isEmpty else { return "音频" }
+        if source == "local" { return "本地音乐" }
+        return client.sources.first(where: { $0.id == source })?.name ?? source
+    }
+
     private var header: some View {
         HStack {
             Button { dismiss() } label: { Image(systemName: "chevron.down").font(.headline).frame(width: 44, height: 44) }.accessibilityLabel("收起播放器")
             Spacer()
             VStack(spacing: 3) {
                 Text("正在播放").font(.caption).foregroundStyle(.secondary)
-                Text(song?.album.isEmpty == false ? song!.album : "澄音 · 此刻的声音").font(.caption.weight(.semibold)).lineLimit(1)
+                if let album = song?.album, !album.isEmpty {
+                    Text(album).font(.subheadline.weight(.semibold)).lineLimit(1)
+                }
             }
             Spacer()
             Menu {
@@ -146,17 +170,15 @@ struct FullPlayer: View {
         }.buttonStyle(.plain).foregroundStyle(.primary)
     }
     private var controls: some View {
-        GlassControls {
-            HStack(spacing: 26) {
-                Button { withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { page = page == 1 ? 0 : 1 } } label: {
-                    Image(systemName: "quote.bubble").font(.title3).frame(width: 48, height: 46)
-                }.foregroundStyle(page == 1 ? accent : .primary).accessibilityLabel("歌词")
-                RoutePicker().frame(width: 48, height: 46).accessibilityLabel("音频输出设备")
-                Button { withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { page = page == 2 ? 0 : 2 } } label: {
-                    Image(systemName: "list.bullet").font(.title3).frame(width: 48, height: 46)
-                }.foregroundStyle(page == 2 ? accent : .primary).accessibilityLabel("播放队列")
-            }.padding(.horizontal, 14).padding(.vertical, 4).musicGlass().buttonStyle(.plain)
-        }
+        HStack(spacing: 22) {
+            Button { withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { page = page == 1 ? 0 : 1 } } label: {
+                Image(systemName: "quote.bubble").font(.title3).frame(width: 48, height: 46)
+            }.foregroundStyle(page == 1 ? accent : .primary).accessibilityLabel("歌词").accessibilityAddTraits(page == 1 ? .isSelected : [])
+            RoutePicker().frame(width: 48, height: 46).accessibilityLabel("音频输出设备")
+            Button { withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { page = page == 2 ? 0 : 2 } } label: {
+                Image(systemName: "list.bullet").font(.title3).frame(width: 48, height: 46)
+            }.foregroundStyle(page == 2 ? accent : .primary).accessibilityLabel("播放队列").accessibilityAddTraits(page == 2 ? .isSelected : [])
+        }.padding(.horizontal, 14).background(MusicDesign.surface, in: Capsule()).buttonStyle(.plain)
     }
     private func loadLyrics() async {
         lyrics = []; lyricError = nil
@@ -190,7 +212,8 @@ struct QueuePane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("播放队列 · \(audio.songs.count)").font(.headline)
+                Text("播放队列").font(.headline)
+                Text("\(audio.songs.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer()
                 Button("清空", role: .destructive) { clear = true }.font(.caption)
             }.padding(.horizontal, 4)
@@ -231,7 +254,7 @@ struct LyricsPane: View {
         else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 25) {
+                    VStack(alignment: .leading, spacing: 18) {
                         if lines.first?.time == nil { Text("全文歌词 · 无同步时间信息").font(.caption).foregroundStyle(.secondary) }
                         ForEach(lines) { line in
                             Button { if let time = line.time { seek(time) } } label: {
@@ -240,7 +263,7 @@ struct LyricsPane: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }.buttonStyle(.plain).disabled(line.time == nil).id(line.id)
                         }
-                    }.padding(.vertical, 35)
+                    }.padding(.vertical, 14)
                 }.scrollIndicators(.hidden).onChange(of: active) { _, value in
                     if let value { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { proxy.scrollTo(value, anchor: .center) } }
                 }

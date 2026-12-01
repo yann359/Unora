@@ -44,7 +44,7 @@ const loaded = new Promise(resolve => {
 });
 async function start() {
   if (location.pathname === "/apple-music/return") {
-    status.textContent = "若没有自动打开 App，请从主屏幕返回 MusicDL 后重新连接，并检查 Universal Links 配置。";
+    status.textContent = "若没有自动打开 App，请从主屏幕返回 Unora 后重新连接，并检查 Universal Links 配置。";
     return;
   }
   if (!revoke) {
@@ -53,7 +53,7 @@ async function start() {
   }
   const config = await json("/v1/web-config");
   await Promise.race([loaded, new Promise((_,reject) => setTimeout(() => reject(new ConnectionError("Apple MusicKit 加载超时。请检查网络后从 App 重试。")),20000))]);
-  await MusicKit.configure({developerToken:config.developerToken, app:{name:"MusicDL",build:"1"}});
+  await MusicKit.configure({developerToken:config.developerToken, app:{name:"Unora",build:"1"}});
   music = MusicKit.getInstance();
   status.textContent = revoke ? "此操作在当前浏览器撤销此网站的 Apple Music 授权，不会退出 Apple 账号。" : "请点击下方按钮，在 Apple 官方页面登录并同意音乐资料访问。";
   connect.textContent = revoke ? "撤销此网站的 Apple Music 授权" : "在 Apple 官方页面继续";
@@ -92,7 +92,7 @@ cancel.addEventListener("click", async () => {
   try {
     const value = await json("/v1/browser/cancel", {});
     showReturn(value);
-    status.textContent = "本次连接已取消。请点击返回 MusicDL，完成本机待处理状态清理。";
-  } catch { status.textContent = "本页已停止连接。请返回 MusicDL 点击取消授权；未完成请求会自动到期。"; }
+    status.textContent = "本次连接已取消。请点击返回 Unora，完成本机待处理状态清理。";
+  } catch { status.textContent = "本页已停止连接。请返回 Unora 点击取消授权；未完成请求会自动到期。"; }
 });
 start().catch(error => { status.textContent = error instanceof TypeError ? "无法加载授权服务，请检查网络和 HTTPS 服务配置，然后从 App 重试。" : errorText(error); });

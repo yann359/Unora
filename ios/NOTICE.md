@@ -1,9 +1,10 @@
-# 澄音 MusicDL 原生 iOS 客户端
+# Unora 原生 iOS 客户端
 
 基于 guohuiyuan/go-music-dl，源码及原许可证：
 https://github.com/guohuiyuan/go-music-dl
 
-本改造源码： https://github.com/yann359/go-music-dl
+当前对应源码： https://github.com/yann359/Unora （设置中的源码链接指向本次发布的提交）。
+前身及改造历史： https://github.com/yann359/go-music-dl
 许可证：GNU AGPL v3，完整文本随 App 附带 LICENSE。
 发布 IPA 时同时提供对应提交的完整源码、构建脚本和第三方依赖声明。
 保留网页中原有第三方许可文件，不移除任何署名。

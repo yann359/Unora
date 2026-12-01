@@ -16,6 +16,7 @@ struct AccountDetailScreen: View {
     @EnvironmentObject private var client: NativeClient
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var clientID = ""
     @State private var appleOrigin = ""
     @State private var disconnect = false
@@ -31,7 +32,13 @@ struct AccountDetailScreen: View {
     var body: some View {
         Form {
             Section {
-                HStack { Text(source.name).font(.headline); Spacer(); AccountStatusLabel(summary: summary, pendingConfiguration: source.id == "spotify" && !accounts.spotifyConfigured) }
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    Text(source.name).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                    AccountStatusLabel(summary: summary, pendingConfiguration: source.id == "spotify" && !accounts.spotifyConfigured)
+                }
                 if let url = summary.avatar { AsyncImage(url: url) { image in image.resizable().scaledToFill() } placeholder: { ProgressView() }.frame(width: 48, height: 48).clipShape(Circle()) }
                 if let account = summary.account { LabeledContent("账号", value: account) }
                 Text(summary.detail).font(.subheadline).foregroundStyle(.secondary)
@@ -46,7 +53,7 @@ struct AccountDetailScreen: View {
             if canDisconnect {
                 Section { Button("断开连接", role: .destructive) { disconnect = true } }
             }
-        }.navigationTitle(source.name).navigationBarTitleDisplayMode(.inline)
+        }.musicListSurface().navigationTitle(source.name).navigationBarTitleDisplayMode(.inline)
             .task {
                 clientID = accounts.spotifyClientID
                 appleOrigin = accounts.appleBrowser.origin
@@ -90,7 +97,7 @@ struct AccountDetailScreen: View {
                 Button("打开系统设置") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
-                Text("使用这台 iPhone 的音乐账号。首次连接时，请允许澄音访问媒体与 Apple Music。")
+                Text("使用这台 iPhone 的音乐账号。首次连接时，请允许Unora 访问媒体与 Apple Music。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("音乐资料") {
@@ -177,7 +184,7 @@ struct AccountDetailScreen: View {
         Group {
             Section("现有账号连接") {
                 if source.id == "qq" {
-                    Text("澄音尚未取得 QQ 音乐合作应用标识，当前无法发起官方扫码授权。已有本人合法凭证时，可以验证歌单读取能力。")
+                    Text("Unora 尚未取得 QQ 音乐合作应用标识，当前无法发起官方扫码授权。已有本人合法凭证时，可以验证歌单读取能力。")
                 }
                 Button("验证连接") { Task { await accounts.validateLegacy(source: source.id, client: client) } }
                     .disabled(summary.connection == .authorizing)

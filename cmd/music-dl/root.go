@@ -24,7 +24,7 @@ var (
 var rootCmd = &cobra.Command{
 	Use:   "music-dl",
 	Short: "聚合音乐搜索下载工具 (支持多源/TUI/Web/封面/歌词)",
-	Long: `Go Music DL 是一个基于命令行的聚合音乐搜索和下载工具。
+	Long: `Unora 是一个基于命令行的聚合音乐搜索和下载工具。
 
 支持的音乐源:
   - netease   (网易云音乐)

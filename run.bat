@@ -1,6 +1,6 @@
 @echo off
 echo ========================================
-echo Go Music DL - 启动脚本 (Windows)
+echo Unora - 启动脚本 (Windows)
 echo ========================================
 
 echo 设置 Go 环境...

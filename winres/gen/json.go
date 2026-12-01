@@ -24,7 +24,7 @@ const resourceTemplate = `{
           "name": "%s",
           "version": "%s"
         },
-        "description": "Go Music DL desktop application",
+        "description": "Unora desktop application",
         "minimum-os": "vista",
         "execution-level": "as invoker",
         "ui-access": false,
@@ -54,14 +54,14 @@ const resourceTemplate = `{
           "0409": {
             "Comments": "A complete, engineered Go music download project with CLI and Web interface",
             "CompanyName": "guohuiyuan",
-            "FileDescription": "https://github.com/guohuiyuan/go-music-dl",
+            "FileDescription": "https://github.com/yann359/Unora",
             "FileVersion": "%s",
             "InternalName": "%s",
             "LegalCopyright": "%s",
             "LegalTrademarks": "",
             "OriginalFilename": "%s",
             "PrivateBuild": "",
-            "ProductName": "Go Music DL",
+            "ProductName": "Unora",
             "ProductVersion": "%s",
             "SpecialBuild": ""
           }

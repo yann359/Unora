@@ -41,7 +41,17 @@ final class NativeBridgeIntegrationTests: XCTestCase {
         try await client.searchProgressively(query: "周杰伦 晴天", type: "song", sources: ["kugou", "kuwo", "migu"]) { warm = $0 }
         let warmMS = Int(Date().timeIntervalSince(warmStart) * 1000)
         XCTAssertGreaterThan(warm.cachedSources, 0)
-        XCTAssertEqual(Set(cold.songs.map(\.key)), Set(warm.songs.map(\.key)))
+        // Only a source actually served from the cache promises identical results.
+        var verifiedCache = false
+        for source in Set(warm.songs.map(\.source)).sorted() {
+            var replay = NativeSearchResult()
+            try await client.searchProgressively(query: "周杰伦 晴天", type: "song", sources: [source]) { replay = $0 }
+            if replay.cachedSources == 1 {
+                XCTAssertEqual(Set(warm.songs.filter { $0.source == source }.map(\.key)), Set(replay.songs.map(\.key)))
+                verifiedCache = true
+            }
+        }
+        XCTAssertTrue(verifiedCache)
         print("[search-real-api] first_ms=\(firstMS ?? -1) cold_ms=\(coldMS) warm_ms=\(warmMS) songs=\(cold.songs.count) cached_sources=\(warm.cachedSources)")
 
         // Actual search results are added in one SQLite transaction through the

@@ -50,7 +50,7 @@ struct SourceSwitchScreen: View {
                 }.disabled(verifying != nil)
             }
             if !errors.isEmpty { Section("部分来源暂不可用") { Text(errors.joined(separator: "\n")).font(.caption).foregroundStyle(.secondary) } }
-        }.navigationTitle("选择其他音源")
+        }.musicListSurface().navigationTitle("选择其他音源")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
             .task(id: attempt) {
                 loading = true; errors = []

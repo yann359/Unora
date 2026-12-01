@@ -2,14 +2,9 @@ name: Build And Push Docker Image
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
 
 env:
-  IMAGE_NAME: docker.io/guohuiyuan/go-music-dl
+  IMAGE_NAME: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/unora
 
 jobs:
   docker:

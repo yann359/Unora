@@ -27,6 +27,7 @@ struct NativeRoot: View {
     @Environment(\.colorScheme) private var scheme
     @EnvironmentObject private var appearance: AppearanceSettings
     @Environment(\.musicAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var playerTransition
     var body: some View {
         Group {
@@ -34,11 +35,9 @@ struct NativeRoot: View {
                 if #available(iOS 26.1, *) {
                     tabs.tabViewBottomAccessory(isEnabled: audio.currentSong != nil) {
                         MiniPlayer().matchedTransitionSource(id: "player", in: playerTransition)
-                    }.tabBarMinimizeBehavior(.onScrollDown)
+                    }.tabBarMinimizeBehavior(.never)
                 } else {
-                    tabs.safeAreaInset(edge: .bottom, spacing: 0) {
-                        if audio.currentSong != nil { MiniPlayer().background(.regularMaterial) }
-                    }
+                    tabs
                 }
             } else if let error = model.error {
                 VStack(spacing: 20) {
@@ -46,10 +45,10 @@ struct NativeRoot: View {
                     Button("重新连接") { Task { await model.start() } }.buttonStyle(.borderedProminent).foregroundStyle(MusicDesign.onAccent)
                 }
             } else {
-                VStack(spacing: 18) {
-                    Image(systemName: "waveform.path").font(.system(size: 52, weight: .ultraLight)).foregroundStyle(accent)
-                    Text("澄音").font(.system(.largeTitle, design: .rounded).weight(.medium)).tracking(6)
-                    ProgressView().padding(.top, 12)
+                VStack(spacing: 16) {
+                    Text("Unora").font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .foregroundStyle(accent)
+                    ProgressView().accessibilityLabel("正在启动 Unora")
                 }
             }
         }
@@ -64,7 +63,7 @@ struct NativeRoot: View {
         }
         .preferredColorScheme(appearance.appearance.colorScheme)
         .sheet(isPresented: $model.showPlayer) {
-            if #available(iOS 18.0, *) {
+            if #available(iOS 18.0, *), !reduceMotion {
                 FullPlayer().navigationTransition(.zoom(sourceID: "player", in: playerTransition))
                     .presentationDragIndicator(.visible).presentationCornerRadius(36)
             } else { FullPlayer().presentationDragIndicator(.visible) }
@@ -72,17 +71,37 @@ struct NativeRoot: View {
         .overlay(alignment: .top) {
             if let message = model.toast {
                 Text(message).font(.subheadline).padding(16).frame(maxWidth: 360)
-                    .musicGlass().padding(.horizontal).padding(.top, 12)
+                    .background(MusicDesign.surface, in: RoundedRectangle(cornerRadius: 16))
+                    .shadow(color: .black.opacity(0.12), radius: 8, y: 2).padding(.horizontal).padding(.top, 12)
                     .transition(.move(edge: .top).combined(with: .opacity)).zIndex(10)
             }
         }
     }
     private var tabs: some View {
         TabView(selection: $model.selectedTab) {
-            NavigationStack { DiscoverScreen() }.tabItem { Label("发现", systemImage: "sparkles") }.tag(0)
-            NavigationStack { SearchScreen() }.tabItem { Label("搜索", systemImage: "magnifyingglass") }.tag(1)
-            NavigationStack { LibraryScreen() }.tabItem { Label("音乐库", systemImage: "square.stack") }.tag(2)
-            NavigationStack { ProfileScreen() }.tabItem { Label("我的", systemImage: "person.crop.circle") }.tag(3)
+            stack { DiscoverScreen() }.tabItem { Label("发现", systemImage: "rectangle.grid.1x2") }.tag(0)
+            stack { SearchScreen() }.tabItem { Label("搜索", systemImage: "magnifyingglass") }.tag(1)
+            stack { LibraryScreen() }.tabItem { Label("音乐库", systemImage: "books.vertical") }.tag(2)
+            stack { ProfileScreen() }.tabItem { Label("我的", systemImage: "person.crop.circle") }.tag(3)
+        }
+    }
+
+    /// On older releases the inset belongs to the selected tab's navigation stack,
+    /// so the player stays above the tab bar even on a pushed detail screen.
+    @ViewBuilder private func stack<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let stack = NavigationStack { content() }
+            .toolbarBackground(MusicDesign.canvas(scheme), for: .tabBar)
+            .toolbarBackground(.visible, for: .tabBar)
+        if #available(iOS 26.1, *) {
+            stack
+        } else {
+            stack.safeAreaInset(edge: .bottom, spacing: 0) {
+                if audio.currentSong != nil {
+                    MiniPlayer().matchedTransitionSource(id: "player", in: playerTransition)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(MusicDesign.canvas(scheme))
+                }
+            }
         }
     }
 }

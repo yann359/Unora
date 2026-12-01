@@ -3,22 +3,24 @@ import CoreImage.CIFilterBuiltins
 
 struct ProfileScreen: View {
     @EnvironmentObject private var client: NativeClient
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.musicAccent) private var accent
+    @EnvironmentObject private var accounts: MusicAccounts
+    private var connectedCount: Int {
+        client.sources.filter { accounts.summary($0.id).connection == .connected }.count
+    }
     var body: some View {
         List {
-            Section {
-                HStack(spacing: 18) {
-                    Image(systemName: "waveform.path").font(.system(size: 31, weight: .light)).foregroundStyle(accent)
-                        .frame(width: 66, height: 66).background(accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 22))
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text("听见自己的节奏").font(.title3.weight(.semibold))
-                        Text("你的音乐，由你掌握").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }.padding(.vertical, 12).listRowBackground(Color.clear)
-            }
             Section("音乐与账号") {
-                NavigationLink { AccountsScreen() } label: { Label("音源账号", systemImage: "person.crop.circle.badge.checkmark") }
+                NavigationLink { AccountsScreen() } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("音源账号").font(.headline)
+                            Text(connectedCount == 0 ? "连接音乐平台，读取你的歌单" : "已连接 \(connectedCount) 个平台")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }.padding(.vertical, 6)
+                    } icon: {
+                        Image(systemName: "person.crop.circle.badge.checkmark")
+                    }
+                }.accessibilityLabel("音源账号")
                 NavigationLink { UserPlaylistsScreen() } label: { Label("平台歌单", systemImage: "rectangle.stack.badge.person.crop") }
                 NavigationLink { SourceBrowserScreen() } label: { Label("全部音乐来源", systemImage: "globe.asia.australia") }
             }
@@ -30,15 +32,15 @@ struct ProfileScreen: View {
                 NavigationLink { SettingsScreen(group: "webdav", title: "WebDAV") } label: { Label("WebDAV", systemImage: "externaldrive.connected.to.line.below") }
                 NavigationLink { SettingsScreen(group: "all", title: "完整设置") } label: { Label("完整设置", systemImage: "gearshape") }
             }
-            Section("关于澄音") {
-                NavigationLink { AIInfoScreen() } label: { Label("AI API", systemImage: "sparkles") }
-                NavigationLink { AboutScreen() } label: { Label("版本与开源许可", systemImage: "info.circle") }
+            Section("开发工具") {
+                NavigationLink { AIInfoScreen() } label: { Label("AI API", systemImage: "chevron.left.forwardslash.chevron.right") }
             }
-        }.scrollContentBackground(.hidden).background(MusicDesign.canvas(scheme)).navigationTitle("我的")
+        }.musicListSurface().navigationTitle("我的")
     }
 }
 
 struct AccountsScreen: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var client: NativeClient
     @EnvironmentObject private var accounts: MusicAccounts
     var body: some View {
@@ -50,12 +52,23 @@ struct AccountsScreen: View {
             Section("更多音乐平台") {
                 ForEach(client.sources.filter { !priority.contains($0.id) }) { source in accountRow(source) }
             }
-        }.navigationTitle("音源账号").task { try? await client.loadCookies() }
+        }.musicListSurface().navigationTitle("音源账号").task { try? await client.loadCookies() }
     }
     private func accountRow(_ source: NativeSource) -> some View {
-                NavigationLink { AccountDetailScreen(source: source) } label: {
-                    HStack { VStack(alignment: .leading) { Text(source.name); if let name = accounts.summary(source.id).account { Text(name).font(.caption).foregroundStyle(.secondary) } }; Spacer(); AccountStatusLabel(summary: accounts.summary(source.id), pendingConfiguration: source.id == "spotify" && !accounts.spotifyConfigured) }
-                }.accessibilityIdentifier("account-source-" + source.id)
+        NavigationLink { AccountDetailScreen(source: source) } label: {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 10))
+            layout {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(source.name)
+                    if let name = accounts.summary(source.id).account {
+                        Text(name).font(.caption).foregroundStyle(.secondary)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                AccountStatusLabel(summary: accounts.summary(source.id), pendingConfiguration: source.id == "spotify" && !accounts.spotifyConfigured)
+            }
+        }.accessibilityIdentifier("account-source-" + source.id)
     }
 }
 
@@ -173,7 +186,8 @@ struct SettingsScreen: View {
                 ForEach(keys, id: \.self) { key in setting(key) }
             } footer: { Text(group == "all" ? "这里保留原项目所有配置。网页与命令行专用的选项仍可保存，但不会强行改变原生控件的系统行为。" : "修改后点击保存。未修改的设置与凭证会保留。") }
             if draft.isEmpty && problem == nil { ProgressView("正在读取设置…") }
-        }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            if group == "all" { OpenSourceDisclosure() }
+        }.musicListSurface().navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(saving ? "保存中…" : "保存") { save() }.disabled(saving || draft.isEmpty) } }
             .task { await load() }
     }
@@ -219,22 +233,29 @@ struct AIInfoScreen: View {
     }
 }
 
-struct AboutScreen: View {
+private struct OpenSourceDisclosure: View {
+    private var sourceURL: URL {
+        let repository = URL(string: "https://github.com/yann359/Unora")!
+        guard let revision = Bundle.main.object(forInfoDictionaryKey: "UnoraSourceRevision") as? String,
+              revision.count == 40, revision.allSatisfy({ $0.isHexDigit }) else { return repository }
+        return repository.appendingPathComponent("tree").appendingPathComponent(revision)
+    }
     var body: some View {
-        List {
-            Section {
-                Text("澄音 · MusicDL").font(.title2.bold())
-                Text("原生 iOS 客户端 · Build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?")")
-                Text("基于 Go Music DL，使用原生系统组件与独立视觉设计。")
-            }
-            Section("源码与许可") {
-                Link("原项目", destination: URL(string: "https://github.com/guohuiyuan/go-music-dl")!)
-                Link("本版本源码与构建", destination: URL(string: "https://github.com/yann359/go-music-dl/tree/codex/ios-native-redesign")!)
+        Section {
+            DisclosureGroup {
+                Link("Unora 对应源码", destination: sourceURL)
+                Link("原项目 · guohuiyuan/go-music-dl", destination: URL(string: "https://github.com/guohuiyuan/go-music-dl")!)
                 NavigationLink("GNU AGPL v3") { LicenseText(name: "LICENSE", ext: nil) }
                 NavigationLink("第三方许可证") { LicenseText(name: "ThirdPartyNotices", ext: "txt") }
+            } label: {
+                Label("开源信息", systemImage: "curlybraces")
+            }.accessibilityIdentifier("open-source-disclosure")
+        } footer: {
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+               let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+                Text("Unora \(version) · Build \(build)")
             }
-            Section { Text("仅使用已获授权的账号与音乐资源。真机后台、来电和耳机行为需在实际设备上验收。").font(.caption).foregroundStyle(.secondary) }
-        }.navigationTitle("关于澄音")
+        }
     }
 }
 

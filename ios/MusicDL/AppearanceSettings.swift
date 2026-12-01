@@ -13,10 +13,11 @@ enum MusicAppearance: String, CaseIterable, Identifiable {
 }
 
 enum MusicTheme: String, CaseIterable, Identifiable {
-    case appleRed, oceanBlue, mintGreen, dreamPurple, sunsetOrange, cherryPink, auroraCyan, graphiteGray
+    case resonance, appleRed, oceanBlue, mintGreen, dreamPurple, sunsetOrange, cherryPink, auroraCyan, graphiteGray
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .resonance: return "共鸣绿"
         case .appleRed: return "Apple 红"
         case .oceanBlue: return "海洋蓝"
         case .mintGreen: return "薄荷绿"
@@ -27,10 +28,10 @@ enum MusicTheme: String, CaseIterable, Identifiable {
         case .graphiteGray: return "石墨灰"
         }
     }
-    // Light colors support small text on the existing warm canvas. Dark
-    // variants are brighter; filled controls use a matching dark foreground.
+    // Each tint serves as text on the canvas and as a filled control background.
     func hex(dark: Bool) -> UInt32 {
         switch self {
+        case .resonance: return dark ? 0xDBF2D3 : 0x173E38
         case .appleRed: return dark ? 0xFF7285 : 0xC52A3D
         case .oceanBlue: return dark ? 0x6DB8FF : 0x0967B2
         case .mintGreen: return dark ? 0x64D8B0 : 0x087655
@@ -60,16 +61,16 @@ final class AppearanceSettings: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         appearance = MusicAppearance(rawValue: defaults.string(forKey: Self.appearanceKey) ?? "") ?? .system
-        theme = MusicTheme(rawValue: defaults.string(forKey: Self.themeKey) ?? "") ?? .appleRed
+        theme = MusicTheme(rawValue: defaults.string(forKey: Self.themeKey) ?? "") ?? .resonance
     }
     func restoreDefaults() {
         // Only these two keys; never reset the UserDefaults domain or library.
         appearance = .system
-        theme = .appleRed
+        theme = .resonance
     }
 }
 
-private struct MusicAccentKey: EnvironmentKey { static let defaultValue = MusicTheme.appleRed.color }
+private struct MusicAccentKey: EnvironmentKey { static let defaultValue = MusicTheme.resonance.color }
 extension EnvironmentValues {
     var musicAccent: Color {
         get { self[MusicAccentKey.self] }
@@ -80,6 +81,7 @@ extension EnvironmentValues {
 struct AppearanceScreen: View {
     @EnvironmentObject private var settings: AppearanceSettings
     @Environment(\.musicAccent) private var accent
+    @ScaledMetric(relativeTo: .caption) private var colorCellWidth: CGFloat = 76
     @State private var confirmingReset = false
     @State private var previewEnabled = true
     var body: some View {
@@ -99,7 +101,7 @@ struct AppearanceScreen: View {
                 }
             }
             Section {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 12)], spacing: 18) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: colorCellWidth), spacing: 12)], spacing: 18) {
                     ForEach(MusicTheme.allCases) { theme in
                         Button { settings.theme = theme } label: {
                             VStack(spacing: 8) {
@@ -124,8 +126,8 @@ struct AppearanceScreen: View {
             }
             Section {
                 Button("恢复默认主题") { confirmingReset = true }.accessibilityIdentifier("theme-restore")
-            } footer: { Text("恢复为跟随系统与 Apple 红，仅重置外观选项。") }
-        }.navigationTitle("外观").navigationBarTitleDisplayMode(.inline)
+            } footer: { Text("恢复为跟随系统与共鸣绿，仅重置外观选项。") }
+        }.musicListSurface().navigationTitle("外观").navigationBarTitleDisplayMode(.inline)
             .confirmationDialog("恢复默认主题？", isPresented: $confirmingReset, titleVisibility: .visible) {
                 Button("恢复外观默认值", role: .destructive) { settings.restoreDefaults() }
             } message: { Text("歌曲、缓存、下载内容与其他设置都会保留。") }

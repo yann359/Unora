@@ -4,6 +4,7 @@ import SwiftUI
 /// confirmation flow. These rows never send a playback request to AudioEngine.
 struct AppleMusicLibraryScreen: View {
     @EnvironmentObject private var accounts: MusicAccounts
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var category = "playlists"
     @State private var query = ""
     @State private var rows: [JSONValue] = []
@@ -16,9 +17,13 @@ struct AppleMusicLibraryScreen: View {
     var body: some View {
         List {
             Section {
-                Picker("资料类型", selection: $category) {
-                    Text("我的歌单").tag("playlists"); Text("资料库歌曲").tag("songs"); Text("目录搜索").tag("search")
-                }.pickerStyle(.segmented)
+                let categoryPicker = Picker("资料类型", selection: $category) {
+                    Text("我的歌单").tag("playlists")
+                    Text("资料库歌曲").tag("songs")
+                    Text("目录搜索").tag("search")
+                }
+                if typeSize.isAccessibilitySize { categoryPicker.pickerStyle(.menu) }
+                else { categoryPicker.pickerStyle(.segmented) }
                 if category == "search" {
                     TextField("歌曲名称或歌手", text: $query).submitLabel(.search).onSubmit { Task { await load(reset: true) } }
                     Button("搜索 Apple Music 目录") { Task { await load(reset: true) } }.disabled(busy || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -42,7 +47,7 @@ struct AppleMusicLibraryScreen: View {
             }
             if more { Button("加载更多") { Task { await load(reset: false) } }.disabled(busy) }
             if !busy && rows.isEmpty && problem == nil { Text(category == "search" ? "请输入歌名或歌手后搜索。" : "当前没有可读取的资料。") }
-        }.navigationTitle("Apple Music 资料").navigationBarTitleDisplayMode(.inline)
+        }.musicListSurface().navigationTitle("Apple Music 资料").navigationBarTitleDisplayMode(.inline)
             .task { await load(reset: true) }
             .onChange(of: category) { _, _ in revision += 1; busy = false; rows = []; offset = 0; more = false; problem = nil; synced = nil; if category != "search" { Task { await load(reset: true) } } }
             .refreshable { await load(reset: true) }
@@ -97,7 +102,7 @@ private struct AppleLibraryTracks: View {
             if busy { ProgressView() }
             else if more { Button(error == nil ? "读取曲目" : "重试") { Task { await load() } } }
             else if tracks.isEmpty { Text("这个歌单暂无曲目") }
-        }.navigationTitle("歌单曲目")
+        }.musicListSurface().navigationTitle("歌单曲目")
             .task { if tracks.isEmpty && more { await load() } }
     }
     private func load() async {

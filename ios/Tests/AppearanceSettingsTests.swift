@@ -16,7 +16,7 @@ final class AppearanceSettingsTests: XCTestCase {
         store.set("dark", forKey: "music.appearance")
         let settings = AppearanceSettings(defaults: store)
         XCTAssertEqual(settings.appearance, .dark)
-        XCTAssertEqual(settings.theme, .appleRed)
+        XCTAssertEqual(settings.theme, .resonance)
         for mode in MusicAppearance.allCases {
             settings.appearance = mode
             for theme in MusicTheme.allCases {
@@ -39,7 +39,7 @@ final class AppearanceSettingsTests: XCTestCase {
         settings.restoreDefaults()
         let restored = AppearanceSettings(defaults: store)
         XCTAssertEqual(restored.appearance, .system)
-        XCTAssertEqual(restored.theme, .appleRed)
+        XCTAssertEqual(restored.theme, .resonance)
         XCTAssertEqual(store.string(forKey: "music.library"), "existing-user-library")
         XCTAssertEqual(store.string(forKey: "music.downloads"), "downloads-and-cache")
         XCTAssertTrue(store.bool(forKey: "other.setting"))
@@ -51,7 +51,7 @@ final class AppearanceSettingsTests: XCTestCase {
         store.set("removed-theme", forKey: AppearanceSettings.themeKey)
         let settings = AppearanceSettings(defaults: store)
         XCTAssertEqual(settings.appearance, .system)
-        XCTAssertEqual(settings.theme, .appleRed)
+        XCTAssertEqual(settings.theme, .resonance)
     }
 
     func testAllThemeTextAndFilledForegroundsHaveReadableContrast() {
@@ -60,12 +60,12 @@ final class AppearanceSettingsTests: XCTestCase {
             return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722
         }
         func contrast(_ a: Double, _ b: Double) -> Double { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
-        XCTAssertEqual(MusicTheme.allCases.count, 8)
+        XCTAssertEqual(MusicTheme.allCases.count, 9)
         for theme in MusicTheme.allCases {
             for dark in [false, true] {
                 let hex = theme.hex(dark: dark)
                 let color = luminance([Double((hex >> 16) & 255) / 255, Double((hex >> 8) & 255) / 255, Double(hex & 255) / 255])
-                let canvas = luminance(dark ? [0.065, 0.075, 0.085] : [0.98, 0.97, 0.95])
+                let canvas = luminance(dark ? [0.051, 0.078, 0.071] : [0.969, 0.973, 0.953])
                 XCTAssertGreaterThanOrEqual(contrast(color, canvas), 4.5, "\(theme) on canvas dark=\(dark)")
                 XCTAssertGreaterThanOrEqual(contrast(color, dark ? 0 : 1), 4.5, "\(theme) filled foreground dark=\(dark)")
                 let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)

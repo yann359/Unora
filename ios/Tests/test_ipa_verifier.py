@@ -21,10 +21,11 @@ class IPAVerifierTests(unittest.TestCase):
         self.path = pathlib.Path(self.temporary.name) / "test.ipa"
 
     def fixture(self, compression=zipfile.ZIP_DEFLATED, duplicate=False, root="Payload/MusicDL.app/"):
-        info = dict(CFBundleIdentifier=BUNDLE, CFBundleDisplayName="MusicDL", CFBundleName="MusicDL",
+        info = dict(CFBundleIdentifier=BUNDLE, CFBundleDisplayName="Unora", CFBundleName="Unora",
                     CFBundleExecutable="MusicDL", CFBundlePackageType="APPL", LSRequiresIPhoneOS=True,
                     UIBackgroundModes=["audio"], NSAppleMusicUsageDescription="Test", MinimumOSVersion="18.0",
-                    CFBundleVersion="1", CFBundleShortVersionString="1.0.0",
+                    CFBundleVersion="101", CFBundleShortVersionString="1.0.0", UnoraSourceRevision="a" * 40,
+                    CFBundleIcons={"CFBundlePrimaryIcon": {"CFBundleIconName": "UnoraIcon", "CFBundleIconFiles": ["UnoraIcon60x60"]}},
                     CFBundleURLTypes=[dict(CFBundleURLSchemes=["com.guohuiyuan.musicdl.spotify-login"])])
         # A minimal structural device Mach-O fixture, never delivered as an app.
         binary = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, 1, 24, 0, 0)
@@ -32,6 +33,7 @@ class IPAVerifierTests(unittest.TestCase):
         with zipfile.ZipFile(self.path, "w", compression=compression) as archive:
             archive.writestr(root + "Info.plist", plistlib.dumps(info))
             archive.writestr(root + "MusicDL", binary)
+            archive.writestr(root + "UnoraIcon60x60@2x.png", b"\x89PNG\r\n\x1a\nfixture")
             for resource in ["Assets.car", "LICENSE", "NOTICE.md", "ThirdPartyNotices.txt"]:
                 archive.writestr(root + resource, b"fixture-resource")
             if duplicate:

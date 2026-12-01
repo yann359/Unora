@@ -44,7 +44,7 @@ final class NativeVisualTests: XCTestCase {
         app.buttons["粘贴歌曲列表"].tap()
         let editor = app.textViews["playlist-import-text"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5)); editor.tap()
-        editor.typeText("MusicDL Test Artist - Import Verification Track")
+        editor.typeText("Unora Test Artist - Import Verification Track")
         app.buttons["读取并预览"].tap()
         XCTAssertTrue(app.buttons["playlist-import-confirm"].waitForExistence(timeout: 10))
         capture("playlist-import-native-preview")
@@ -98,7 +98,7 @@ final class NativeVisualTests: XCTestCase {
         field.tap(); field.typeText("周杰伦\n")
         let finished = app.buttons["search-song-0"]
         XCTAssertTrue(finished.waitForExistence(timeout: 30), "Real keyboard search did not show provider results")
-        XCTAssertFalse(app.staticTexts["你想听见什么？"].exists)
+        XCTAssertFalse(app.staticTexts["最近搜索"].exists)
         capture("search-real-keyboard-results")
         finished.tap()
         XCTAssertTrue(app.buttons["展开播放器"].waitForExistence(timeout: 10), "Real search result did not enter the existing player queue")
@@ -110,14 +110,49 @@ final class NativeVisualTests: XCTestCase {
         field.tap()
         if field.buttons.firstMatch.exists { field.buttons.firstMatch.tap() }
         else { field.press(forDuration: 1); app.menuItems["全选"].tap(); field.typeText(XCUIKeyboardKey.delete.rawValue) }
-        XCTAssertTrue(app.staticTexts["你想听见什么？"].waitForExistence(timeout: 5))
+        let idle = NSPredicate { _, _ in
+            app.staticTexts["最近搜索"].exists || app.descendants(matching: .any)["search-idle"].exists
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: idle, object: nil)], timeout: 5), .completed)
         capture("search-real-cleared")
         app.terminate()
     }
 
+    func testRealSearchWithNoSourcesAndEmptyLocalResults() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-native-startup", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 35))
+        app.tabBars.buttons["搜索"].tap()
+        app.buttons["音源"].tap()
+        app.buttons["取消全选"].tap()
+        app.buttons["完成"].tap()
+        let field = app.searchFields.firstMatch
+        field.tap()
+        field.typeText("unora-" + UUID().uuidString + "\n")
+        XCTAssertTrue(app.buttons["选择音源"].waitForExistence(timeout: 5))
+        app.buttons["选择音源"].tap()
+        let local = app.buttons["本地音乐"]
+        for _ in 0..<6 { if local.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(local.isHittable)
+        local.tap()
+        app.buttons["完成"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["没有找到匹配结果"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["search-song-0"].exists)
+        // Local album lookup is unsupported. Changing kind must keep the saved filter
+        // and offer a correction rather than submitting an unsupported request.
+        app.segmentedControls.buttons["专辑"].tap()
+        XCTAssertTrue(app.buttons["选择音源"].waitForExistence(timeout: 5))
+        app.buttons["选择音源"].tap()
+        for _ in 0..<6 { if app.buttons["选择全部来源"].isHittable { break }; app.swipeDown() }
+        app.buttons["选择全部来源"].tap()
+        app.buttons["完成"].tap()
+    }
+
     private func open(_ style: String, emptyPlayer: Bool = false, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-music.appearance", style, "-music.themeColor", "appleRed"]
+        app.launchArguments = ["--ui-testing", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-music.appearance", style, "-music.themeColor", "resonance"]
         if emptyPlayer { app.launchArguments.append("--ui-empty-player") }
         app.launchArguments += extra
         app.launch()
@@ -128,6 +163,50 @@ final class NativeVisualTests: XCTestCase {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = title; attachment.lifetime = .keepAlways; add(attachment)
     }
+    // Real startup and provider data. These frames can be used for the public project page.
+    // The other visual tests explicitly opt into fixtures for deterministic regression coverage.
+    func testBrandScreensOnRealStartup() {
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        app.launchArguments = ["--ui-native-startup", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-music.appearance", "light", "-music.themeColor", "resonance"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 35))
+        // When the network is unavailable the captured screen honestly shows that state.
+        let settled = NSPredicate { _, _ in
+            app.staticTexts["推荐歌单"].exists || app.staticTexts["推荐单曲"].exists ||
+                app.staticTexts["平台排行榜"].exists || app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "暂时无法连接的来源")).firstMatch.exists ||
+                app.staticTexts["音乐来源暂无推荐"].exists
+        }
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: nil)], timeout: 22)
+        capture("unora-public-discover-light")
+        app.tabBars.buttons["搜索"].tap()
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
+        capture("unora-public-search-light")
+        app.tabBars.buttons["音乐库"].tap()
+        XCTAssertTrue(app.buttons["本地音乐"].waitForExistence(timeout: 5))
+        capture("unora-public-library-light")
+        app.tabBars.buttons["我的"].tap()
+        XCTAssertTrue(app.buttons["appearance-settings"].waitForExistence(timeout: 5))
+        capture("unora-public-profile-light")
+    }
+
+    func testSearchFilterAtAccessibilitySize() {
+        let app = open("system", extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+        defer { app.terminate() }
+        app.tabBars.buttons["搜索"].tap()
+        let filter = app.buttons["音源"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        XCTAssertTrue(filter.isHittable)
+        XCTAssertGreaterThanOrEqual(filter.frame.minX, app.frame.minX - 1)
+        XCTAssertLessThanOrEqual(filter.frame.maxX, app.frame.maxX + 1)
+        capture("search-accessibility-xl-system-fixture")
+        filter.tap()
+        XCTAssertTrue(app.buttons["选择全部来源"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        XCTAssertTrue(app.searchFields.firstMatch.exists)
+    }
+
     func testNativeLightNavigationAndPlayer() {
         let app = open("light")
         capture("01-discover-light-fixture")
@@ -275,7 +354,7 @@ final class NativeVisualTests: XCTestCase {
             throw XCTSkip("Simulator does not expose an identifiable system media island; iPhone tap/long-press remains unverified.")
         }
         media.tap()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8), "System media tap did not activate MusicDL")
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8), "System media tap did not activate Unora")
         XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
         capture("system-media-tap-restored-player")
     }
@@ -381,7 +460,7 @@ final class NativeVisualTests: XCTestCase {
         defer { app.terminate() }
         app.tabBars.buttons["我的"].tap()
         app.buttons["appearance-settings"].tap()
-        let colors = ["appleRed", "oceanBlue", "mintGreen", "dreamPurple", "sunsetOrange", "cherryPink", "auroraCyan", "graphiteGray"]
+        let colors = ["resonance", "appleRed", "oceanBlue", "mintGreen", "dreamPurple", "sunsetOrange", "cherryPink", "auroraCyan", "graphiteGray"]
         for mode in ["light", "dark", "system"] {
             app.swipeDown(); app.swipeDown()
             let option = app.buttons["appearance-" + mode]
@@ -399,7 +478,7 @@ final class NativeVisualTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(card.frame.height, 44 - 0.001)
                 XCTAssertLessThanOrEqual(card.frame.maxX, app.frame.maxX)
             }
-            capture("appearance-eight-colors-" + mode)
+            capture("appearance-nine-colors-" + mode)
         }
     }
 
@@ -423,7 +502,7 @@ final class NativeVisualTests: XCTestCase {
         app.buttons["恢复外观默认值"].tap()
         app.swipeDown(); app.swipeDown()
         XCTAssertEqual(app.buttons["appearance-system"].value as? String, "已选中")
-        XCTAssertEqual(app.buttons["theme-appleRed"].value as? String, "已选中")
+        XCTAssertEqual(app.buttons["theme-resonance"].value as? String, "已选中")
         app.tabBars.buttons["音乐库"].tap()
         XCTAssertTrue(app.buttons["本地音乐"].waitForExistence(timeout: 5))
         app.buttons["本地音乐"].tap()

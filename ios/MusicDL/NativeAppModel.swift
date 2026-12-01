@@ -40,7 +40,7 @@ final class AppModel: ObservableObject {
         defer { starting = false }
         if isUITesting {
             client.loadOfflinePreview()
-            let sample = Song(id: "visual-fixture", source: "local", name: "暮色里的漫游", artist: "澄音 · 界面演示", album: "慢一点，也很好", cover: "", duration: 240, extra: "")
+            let sample = Song(id: "visual-fixture", source: "local", name: "暮色里的漫游", artist: "Unora · 界面演示", album: "慢一点，也很好", cover: "", duration: 240, extra: "")
             if !ProcessInfo.processInfo.arguments.contains("--ui-empty-player") {
                 audio.handle(PlaybackRequest(action: "queue", songs: [sample], index: 0, loop: "all", order: "list"))
             }

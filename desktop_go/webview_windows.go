@@ -31,7 +31,7 @@ func main() {
 		Debug:     false,
 		AutoFocus: true,
 		WindowOptions: webview2.WindowOptions{
-			Title:  "music-dl-desktop-go",
+			Title:  "Unora",
 			Width:  1350,
 			Height: 780,
 			IconId: 2, // icon resource id

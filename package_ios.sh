@@ -44,8 +44,8 @@ add_local_networking_exception() {
     /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$plist" >/dev/null
   /usr/libexec/PlistBuddy -c "Set :NSAppTransportSecurity:NSAllowsArbitraryLoadsInWebContent true" "$plist" >/dev/null 2>&1 || \
     /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoadsInWebContent bool true" "$plist" >/dev/null
-  /usr/libexec/PlistBuddy -c "Set :NSLocalNetworkUsageDescription MusicDL uses the local network to connect to its embedded web server." "$plist" >/dev/null 2>&1 || \
-    /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string MusicDL uses the local network to connect to its embedded web server." "$plist" >/dev/null
+  /usr/libexec/PlistBuddy -c "Set :NSLocalNetworkUsageDescription Unora uses the local network to connect to its embedded web server." "$plist" >/dev/null 2>&1 || \
+    /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Unora uses the local network to connect to its embedded web server." "$plist" >/dev/null
   plutil -lint "$plist" >/dev/null
   plutil -convert binary1 "$plist"
 
@@ -127,7 +127,7 @@ verify_ipa() {
   local ipa="$1"
   unzip -tq "$ipa" >/dev/null
   unzip -l "$ipa" | grep -E 'Payload/[^/]+\.app/Info\.plist' >/dev/null
-  unzip -l "$ipa" | grep -E 'Payload/[^/]+\.app/MusicDL$' >/dev/null
+  unzip -l "$ipa" | grep -E 'Payload/[^/]+\.app/Unora$' >/dev/null
 }
 
 write_checksum() {
@@ -158,7 +158,7 @@ build_unsigned_package() {
     -work \
     -o "../$IOS_UNSIGNED_OUTPUT" \
     -appid "$IOS_APP_ID" \
-    -name MusicDL \
+    -name Unora \
     -version "$VERSION" \
     -minsdk "$IOS_MIN_SDK" \
     -icon ../winres/icon_256x256.png \
@@ -217,7 +217,7 @@ EOF
     -buildmode exe \
     -o "../$IOS_OUTPUT" \
     -appid "$IOS_APP_ID" \
-    -name MusicDL \
+    -name Unora \
     -version "$VERSION" \
     -minsdk "$IOS_MIN_SDK" \
     -icon ../winres/icon_256x256.png \

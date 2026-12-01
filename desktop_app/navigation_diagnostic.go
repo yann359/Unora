@@ -15,7 +15,7 @@ func navigationDiagnosticDataURL(target string, attempts int, lastState, platfor
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MusicDL WebView diagnostics</title>
+<title>Unora WebView diagnostics</title>
 <style>
 :root{color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f8fafc;color:#0f172a}

@@ -4,6 +4,7 @@ import hashlib
 import json
 import pathlib
 import plistlib
+import re
 import struct
 import zipfile
 
@@ -64,7 +65,13 @@ def verify(path, bundle_id):
         assert apps == {"MusicDL.app"}, f"Unexpected Payload contents: {apps}"
         info = plistlib.loads(archive.read(prefix + "Info.plist"))
         assert info["CFBundleIdentifier"] == bundle_id
-        assert info["CFBundleDisplayName"] == info["CFBundleName"] == "MusicDL"
+        assert info["CFBundleDisplayName"] == info["CFBundleName"] == "Unora"
+        assert re.fullmatch("[a-f0-9]{40}", info["UnoraSourceRevision"]), "Missing source revision"
+        primary_icon = info["CFBundleIcons"]["CFBundlePrimaryIcon"]
+        assert primary_icon["CFBundleIconName"] == "UnoraIcon", "Expected Unora app icon"
+        assert primary_icon["CFBundleIconFiles"], "Missing compiled iPhone icon"
+        compiled_icon = primary_icon["CFBundleIconFiles"][0] + "@2x.png"
+        assert archive.read(prefix + compiled_icon).startswith(b"\x89PNG\r\n\x1a\n"), "Missing icon bitmap"
         assert info["CFBundlePackageType"] == "APPL" and info["LSRequiresIPhoneOS"]
         assert "audio" in info["UIBackgroundModes"]
         assert info.get("NSAppleMusicUsageDescription")
@@ -99,7 +106,9 @@ def verify(path, bundle_id):
             "signed": False,
             "executable": executable,
             "framework_files": frameworks,
-            "resources_verified": resources,
+            "resources_verified": resources + [compiled_icon],
+            "app_icon": primary_icon["CFBundleIconName"],
+            "source_revision": info["UnoraSourceRevision"],
             "device_installation_tested": False,
             "archive": {
                 "zip_crc_verified": True,

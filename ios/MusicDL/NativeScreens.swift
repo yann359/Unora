@@ -1,110 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct DiscoverScreen: View {
-    @Environment(\.musicAccent) private var accent
-    @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var client: NativeClient
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.scenePhase) private var scenePhase
-    private var playlists: [NativeCollection] { client.discoveryPlaylists }
-    private var charts: [NativeTopList] { client.discoveryCharts }
-    private var songs: [Song] { client.discoverySongs }
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                HStack {
-                    Text("CHENGYIN / MUSICDL").font(.caption2.weight(.semibold)).tracking(2.4).foregroundStyle(.secondary)
-                    Spacer()
-                    Image(systemName: "waveform.path").foregroundStyle(accent)
-                }
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("给此刻，\n一点好声音。").font(.system(size: 39, weight: .semibold, design: .rounded))
-                        .tracking(-1.8).fixedSize(horizontal: false, vertical: true)
-                    Text("从熟悉的旋律，到下一次心动。\n连接你的音乐来源，慢慢发现。").font(.subheadline).lineSpacing(5).foregroundStyle(.secondary)
-                    Button { model.selectedTab = 1 } label: {
-                        Label("寻找一首歌", systemImage: "arrow.up.right").font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 20).padding(.vertical, 13)
-                    }.buttonStyle(.borderedProminent).foregroundStyle(MusicDesign.onAccent).buttonBorderShape(.capsule)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(26)
-                    .background(MusicDesign.panel(scheme), in: RoundedRectangle(cornerRadius: 30))
-                if client.discoveryLoading { HStack { ProgressView(); Text("正在连接音乐来源…").font(.subheadline).foregroundStyle(.secondary) } }
-                if !playlists.isEmpty {
-                    SectionHeading(title: "发现你的下一张歌单", subtitle: "来自已连接平台的推荐")
-                    ScrollView(.horizontal) {
-                        HStack(alignment: .top, spacing: 18) {
-                            ForEach(playlists, id: \.identityKey) { playlist in
-                                NavigationLink { CollectionDetailScreen(collection: playlist, kind: "playlist") } label: { CollectionCard(collection: playlist) }
-                                    .buttonStyle(.plain)
-                            }
-                        }
-                    }.scrollIndicators(.hidden)
-                }
-                if !charts.isEmpty {
-                    SectionHeading(title: "正在被听见", subtitle: "平台排行榜")
-                    ForEach(charts.prefix(8), id: \.identityKey) { chart in
-                        NavigationLink { SongDetailScreen(title: chart.name, kind: "toplist", id: chart.id, source: chart.source, cover: chart.cover) } label: {
-                            HStack(spacing: 15) {
-                                CoverArt(url: chart.cover, title: chart.name).frame(width: 64, height: 64)
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(chart.name).font(.headline).foregroundStyle(.primary)
-                                    Text(sourceName(chart.source)).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                            }.padding(12).background(MusicDesign.panel(scheme), in: RoundedRectangle(cornerRadius: 20))
-                        }.buttonStyle(.plain)
-                    }
-                }
-                if !songs.isEmpty {
-                    SectionHeading(title: "再听一首")
-                    SongRows(songs: songs)
-                }
-                if !client.discoveryFailures.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("部分来源暂时无法连接", systemImage: "antenna.radiowaves.left.and.right.slash").font(.subheadline.weight(.medium))
-                        ForEach(client.discoveryFailures.keys.sorted(), id: \.self) { key in
-                            let source = key.split(separator: ":").last.map(String.init) ?? key
-                            HStack {
-                                Text(sourceName(source) + (key.hasPrefix("toplists:") ? " · 排行榜" : " · 推荐")).font(.caption).foregroundStyle(.secondary)
-                                Spacer()
-                                Button("重试") { Task { await client.loadDiscovery(force: true, key: key) } }
-                                    .font(.subheadline).disabled(client.discoveryLoading)
-                            }
-                        }
-                    }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(MusicDesign.panel(scheme), in: RoundedRectangle(cornerRadius: 20))
-                }
-                NavigationLink { SourceBrowserScreen() } label: {
-                    Label("浏览所有音乐来源", systemImage: "globe.asia.australia").font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity).padding(16)
-                }.buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 18))
-            }.padding(.horizontal, 22).padding(.top, 12).padding(.bottom, 28)
-        }.background(MusicDesign.canvas(scheme)).navigationTitle("发现")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { model.selectedTab = 3 } label: { Image(systemName: "person.crop.circle").font(.title3) }.accessibilityLabel("我的账号") } }
-            .refreshable { await client.loadDiscovery(force: true) }
-            .task { await client.loadDiscovery() }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { Task { await client.loadDiscovery(onlyFailed: true) } }
-            }
-    }
-    private func sourceName(_ source: String) -> String { client.sources.first { $0.id == source }?.name ?? source }
-
-}
-
-extension NativeCollection { var identityKey: String { source + ":" + id } }
-extension NativeTopList { var identityKey: String { source + ":" + id } }
-
-struct CollectionCard: View {
-    let collection: NativeCollection
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            CoverArt(url: collection.cover, title: collection.name, radius: 21).frame(width: 172, height: 172)
-            Text(collection.name).font(.subheadline.weight(.semibold)).lineLimit(2).foregroundStyle(.primary)
-            Text(collection.creator.isEmpty ? collection.source.uppercased() : collection.creator).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        }.frame(width: 172, alignment: .leading)
-    }
-}
-
 struct SearchScreen: View {
     @EnvironmentObject private var client: NativeClient
     @Environment(\.colorScheme) private var scheme
@@ -120,97 +16,170 @@ struct SearchScreen: View {
         sourcesJSON.isEmpty ? Set(client.searchSources.map(\.id)) : Set((try? JSONDecoder().decode([String].self, from: Data(sourcesJSON.utf8))) ?? [])
     }
     private var eligible: [NativeSource] { client.searchSources.filter { kind == "song" ? $0.search : (kind == "album" ? $0.album : $0.playlist) } }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var sourceCount: Int { eligible.filter { selected.contains($0.id) }.count }
+    private var matchingHistory: [String] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return [] }
+        return recent.filter { $0 != term && $0.localizedCaseInsensitiveContains(term) }
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                Picker("搜索类型", selection: $kind) {
-                    Text("歌曲").tag("song"); Text("专辑").tag("album"); Text("歌单").tag("playlist")
-                }.pickerStyle(.segmented)
-                HStack {
-                    Text(sourcesJSON.isEmpty ? "全部可用来源 · 包含本地" : "已选 \(selected.intersection(Set(eligible.map(\.id))).count) 个支持的来源").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button { sourceSheet = true } label: { Label("音源", systemImage: "line.3.horizontal.decrease") }.font(.subheadline)
+            LazyVStack(alignment: .leading, spacing: 16) {
+                filters
+                if session.phase == .idle {
+                    history
+                } else {
+                    if session.loading {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text(session.phase == .partial ? "其他来源仍在搜索" : "正在搜索音乐来源")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }.accessibilityIdentifier("search-loading")
+                    }
+                    if let problem = session.problem {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label(sourceCount == 0 ? "尚未选择来源" : "搜索未完成",
+                                  systemImage: sourceCount == 0 ? "slider.horizontal.3" : "wifi.exclamationmark").font(.headline)
+                            Text(problem).font(.subheadline).foregroundStyle(.secondary)
+                            if sourceCount == 0 {
+                                Button("选择音源") { sourceSheet = true }
+                            } else { Button("重试") { search(refresh: true) } }
+                        }
+                    }
+                    if let result = session.result { results(result) }
                 }
-                if session.loading { ProgressView(session.phase == .partial ? "已有结果，其他来源继续搜索…" : "正在搜索…").frame(maxWidth: .infinity).padding(.vertical, 16).accessibilityIdentifier("search-loading") }
-                if let problem = session.problem {
-                    NativeEmptyState(symbol: "wifi.exclamationmark", title: "搜索遇到了一点问题", detail: problem)
-                    Button("重试") { search(refresh: true) }
-                }
-                if let result = session.result {
-                    if !result.songs.isEmpty { SongRows(songs: Array(result.songs.prefix(session.visibleCount)), searchMetadata: true) }
-                    if !result.playlists.isEmpty {
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 24) {
-                            ForEach(Array(result.playlists.prefix(session.visibleCount)), id: \.identityKey) { collection in
-                                NavigationLink { CollectionDetailScreen(collection: collection, kind: collection.source == "local" ? "collection" : collection.contentType) } label: {
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        CoverArt(url: collection.cover, title: collection.name, radius: 20).aspectRatio(1, contentMode: .fit)
-                                        Text(collection.name).font(.subheadline.weight(.semibold)).lineLimit(2)
-                                        Text([collection.creator, collection.source.uppercased()].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    if max(result.songs.count, result.playlists.count) > session.visibleCount {
-                        Button("显示更多结果") { session.showMore() }.frame(maxWidth: .infinity)
-                    }
-                    if session.phase == .empty {
-                        NativeEmptyState(symbol: "magnifyingglass", title: "没有找到这段旋律", detail: "试试歌名、歌手，或切换音乐来源。")
-                    }
-                    if session.phase != .failed && !result.errors.isEmpty { Text(result.errors.joined(separator: "\n")).font(.caption).foregroundStyle(.secondary) }
-                    if session.phase == .complete { Text("已显示真实返回结果 · 可继续调整关键词或来源").font(.caption).foregroundStyle(.secondary) }
-                } else if session.phase == .idle {
-                    NativeEmptyState(symbol: "waveform.path", title: "你想听见什么？", detail: "歌名、歌手、专辑，或一张珍藏的歌单。")
-                    if !recent.isEmpty {
-                        HStack { SectionHeading(title: "最近搜索"); Button("清空") { recentJSON = "[]" }.font(.caption) }
-                        ForEach(recent, id: \.self) { term in
-                            Button { query = term; search() } label: {
-                                HStack { Image(systemName: "clock.arrow.circlepath"); Text(term); Spacer(); Image(systemName: "arrow.up.left") }.padding(.vertical, 10)
-                            }.foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }.padding(22)
-        }.background(MusicDesign.canvas(scheme)).navigationTitle("搜索")
-            .searchable(text: $query, prompt: "歌曲、歌手、专辑与歌单")
-            .submitLabel(.search)
-            .onSubmit(of: [.search, .text]) { search() }
-            .onChange(of: query) { _, _ in search(debounce: true) }
-            .onChange(of: kind) { _, _ in search() }
-            .onChange(of: client.sources) { _, _ in if !query.isEmpty { search(refresh: true) } }
-            .onChange(of: client.networkAvailable) { _, available in if available && session.phase == .failed { search(refresh: true) } }
-            .onChange(of: scenePhase) { _, phase in if phase == .active && session.phase == .failed { search(refresh: true) } }
-            .onAppear { if !query.isEmpty && session.phase == .idle { search() } }
-            .onDisappear { session.suspend() }
-            .sheet(isPresented: $sourceSheet, onDismiss: { if !query.isEmpty { search() } }) {
-                NavigationStack {
-                    List {
-                        Section {
-                            Button("选择全部来源") { sourcesJSON = "" }
-                            Button("取消全选") { sourcesJSON = "[]" }
-                        }
-                        Section {
-                            ForEach(client.searchSources, id: \.id) { source in
-                                let supported = eligible.contains { $0.id == source.id }
-                                Button {
-                                    var values = selected
-                                    if values.contains(source.id) { values.remove(source.id) } else { values.insert(source.id) }
-                                    sourcesJSON = String(decoding: (try? JSONEncoder().encode(values.sorted())) ?? Data("[]".utf8), as: UTF8.self)
-                                } label: {
-                                    HStack {
-                                        Text(source.name).foregroundStyle(supported ? .primary : .secondary)
-                                        Spacer()
-                                        if !supported { Text("不支持此类型").font(.caption).foregroundStyle(.secondary) }
-                                        else if selected.contains(source.id) { Image(systemName: "checkmark.circle.fill") }
-                                    }
-                                }.disabled(!supported)
-                            }
-                        }
-                    }.navigationTitle("选择音乐来源")
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { sourceSheet = false } } }
-                }.presentationDetents([.medium, .large])
             }
+            .padding(.horizontal, 20).padding(.vertical, 12)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(MusicDesign.canvas(scheme)).navigationTitle("搜索").navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "歌曲、歌手、专辑或歌单")
+        .searchSuggestions {
+            ForEach(matchingHistory.prefix(4), id: \.self) { term in
+                Label(term, systemImage: "clock").searchCompletion(term)
+            }
+        }
+        .submitLabel(.search)
+        .onSubmit(of: [.search, .text]) { search() }
+        .onChange(of: query) { _, _ in search(debounce: true) }
+        .onChange(of: kind) { _, _ in search() }
+        .onChange(of: client.sources) { _, _ in if !query.isEmpty { search(refresh: true) } }
+        .onChange(of: client.networkAvailable) { _, available in if available && session.phase == .failed { search(refresh: true) } }
+        .onChange(of: scenePhase) { _, phase in if phase == .active && session.phase == .failed { search(refresh: true) } }
+        .onAppear { if !query.isEmpty && session.phase == .idle { search() } }
+        .onDisappear { session.suspend() }
+        .sheet(isPresented: $sourceSheet, onDismiss: { if !query.isEmpty { search() } }) {
+            NavigationStack {
+                List {
+                    Section {
+                        Button("选择全部来源") { sourcesJSON = "" }
+                        Button("取消全选") { sourcesJSON = "[]" }
+                    }
+                    Section {
+                        ForEach(client.searchSources, id: \.id) { source in
+                            let supported = eligible.contains { $0.id == source.id }
+                            Button {
+                                var values = selected
+                                if values.contains(source.id) { values.remove(source.id) } else { values.insert(source.id) }
+                                sourcesJSON = String(decoding: (try? JSONEncoder().encode(values.sorted())) ?? Data("[]".utf8), as: UTF8.self)
+                            } label: {
+                                HStack {
+                                    Text(source.name).foregroundStyle(supported ? .primary : .secondary)
+                                    Spacer()
+                                    if !supported { Text("不支持此类型").font(.caption).foregroundStyle(.secondary) }
+                                    else if selected.contains(source.id) { Image(systemName: "checkmark.circle.fill") }
+                                }
+                            }.disabled(!supported)
+                        }
+                    }
+                }.navigationTitle("选择音乐来源")
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { sourceSheet = false } } }
+            }.presentationDetents([.medium, .large])
+        }
     }
+    private var filters: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            Picker("搜索类型", selection: $kind) {
+                Text("歌曲").tag("song")
+                Text("专辑").tag("album")
+                Text("歌单").tag("playlist")
+            }.pickerStyle(.segmented)
+            Button { sourceSheet = true } label: {
+                Label(sourcesJSON.isEmpty ? "音源" : "音源 · \(sourceCount)", systemImage: "slider.horizontal.3")
+                    .font(.subheadline.weight(.medium)).fixedSize(horizontal: true, vertical: false)
+                    .frame(minHeight: 44)
+            }.accessibilityLabel("音源")
+                .accessibilityValue(sourcesJSON.isEmpty ? "全部支持的来源" : "已选 \(sourceCount) 个支持的来源")
+        }
+    }
+
+    @ViewBuilder private var history: some View {
+        if recent.isEmpty {
+            Label("输入关键词，搜索所选来源。", systemImage: "magnifyingglass")
+                .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8)
+                .accessibilityIdentifier("search-idle")
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text("最近搜索").font(.headline).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("清空") { recentJSON = "[]" }.font(.subheadline).frame(minHeight: 44)
+                }
+                ForEach(recent, id: \.self) { term in
+                    Button { query = term } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "clock").font(.footnote).foregroundStyle(.secondary)
+                            Text(term).font(.body).foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "arrow.up.left").font(.caption).foregroundStyle(.secondary)
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func results(_ result: NativeSearchResult) -> some View {
+        if !result.songs.isEmpty {
+            SongRows(songs: Array(result.songs.prefix(session.visibleCount)), searchMetadata: true)
+        }
+        if !result.playlists.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 270 : 138), spacing: 14)],
+                      alignment: .leading, spacing: 18) {
+                ForEach(result.playlists.prefix(session.visibleCount), id: \.identityKey) { collection in
+                    NavigationLink {
+                        CollectionDetailScreen(collection: collection, kind: collection.source == "local" ? "collection" : collection.contentType)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 7) {
+                            CoverArt(url: collection.cover, title: collection.name, radius: 12).aspectRatio(1, contentMode: .fit)
+                            Text(collection.name).font(.headline).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                            Text([collection.creator, client.searchSources.first { $0.id == collection.source }?.name ?? collection.source]
+                                .filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+        if max(result.songs.count, result.playlists.count) > session.visibleCount {
+            Button("显示更多结果") { session.showMore() }.frame(maxWidth: .infinity, minHeight: 44)
+        }
+        if session.phase == .empty {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("没有找到匹配结果", systemImage: "magnifyingglass").font(.headline)
+                Text("试试歌手名、缩短关键词，或更换音源。").font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        if session.phase != .failed && !result.errors.isEmpty {
+            DisclosureGroup("部分来源未返回结果") {
+                Text(result.errors.joined(separator: "\n")).font(.caption).foregroundStyle(.secondary)
+            }.font(.subheadline)
+        }
+    }
+
     private func search(debounce: Bool = false, refresh: Bool = false) {
         session.start(client: client, query: query, kind: kind, sources: eligible.map(\.id).filter { selected.contains($0) }, debounce: debounce, refresh: refresh) { term in
             recentJSON = String(decoding: (try? JSONEncoder().encode(Array(([term] + recent.filter { $0 != term }).prefix(8)))) ?? Data("[]".utf8), as: UTF8.self)
@@ -225,22 +194,26 @@ struct SongRows: View {
     var onChange: () -> Void = {}
     var onFirstVisible: () -> Void = {}
     var searchMetadata = false
+    var limit: Int? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @EnvironmentObject private var client: NativeClient
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var audio: AudioEngine
     var body: some View {
         LazyVStack(spacing: 0) {
-            ForEach(Array(songs.enumerated()), id: \.element.key) { index, song in
+            ForEach(Array(songs.prefix(limit ?? songs.count).enumerated()), id: \.element.key) { index, song in
                 HStack(spacing: 13) {
                     Button { model.play(songs, at: index) } label: {
                         HStack(spacing: 13) {
                             CoverArt(url: song.cover, title: song.name, radius: 10).frame(width: 52, height: 52)
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(song.name).font(.body.weight(.medium)).foregroundStyle(audio.currentSong?.key == song.key ? accent : .primary).lineLimit(1)
-                                Text([song.artist, song.sourceAvailable ? song.source.uppercased() : (song.source == "import-metadata" ? "暂不可播放 · 歌曲信息已保留" : "来源已移除 · 记录保留")].filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                if searchMetadata {
-                                    Text([song.album, song.duration > 0 ? String(format: "%d:%02d", song.duration / 60, song.duration % 60) : "", searchPlaybackStatus(song)].filter { !$0.isEmpty }.joined(separator: " · "))
-                                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                Text(song.name).font(.body.weight(.medium)).foregroundStyle(audio.currentSong?.key == song.key ? accent : .primary).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                                Text([song.artist, song.sourceAvailable ? (client.searchSources.first { $0.id == song.source }?.name ?? song.source) : (song.source == "import-metadata" ? "暂不可播放 · 歌曲信息已保留" : "来源已移除 · 记录保留")].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                                let detail = searchMetadata ? searchDetail(song) : ""
+                                if !detail.isEmpty {
+                                    Text(detail)
+                                        .font(.caption2).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                                 }
                             }
                             Spacer(minLength: 0)
@@ -253,9 +226,14 @@ struct SongRows: View {
             }
         }
     }
+    private func searchDetail(_ song: Song) -> String {
+        [song.album, song.duration > 0 ? String(format: "%d:%02d", song.duration / 60, song.duration % 60) : "", searchPlaybackStatus(song)]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     private func searchPlaybackStatus(_ song: Song) -> String {
         guard song.sourceAvailable else { return "来源不可用 · 可尝试换源" }
-        guard audio.currentSong?.key == song.key else { return song.isVIP == true ? "可能需要会员 · 点播验证" : "点播验证可用性" }
+        guard audio.currentSong?.key == song.key else { return song.isVIP == true ? "可能需要会员" : "" }
         switch audio.playbackState {
         case .playing: return "正在播放"
         case .paused: return "已暂停"
@@ -263,7 +241,7 @@ struct SongRows: View {
         case .preparing, .buffering, .recovering: return "正在连接音频…"
         case .interrupted: return "播放暂时中断"
         case .ready: return "音频已就绪"
-        case .idle: return "点播验证可用性"
+        case .idle: return ""
         }
     }
 
@@ -323,6 +301,7 @@ struct SongDetailScreen: View {
     @EnvironmentObject private var client: NativeClient
     @EnvironmentObject private var model: AppModel
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var songs: [Song] = []
     @State private var loading = true
     @State private var problem: String?
@@ -336,22 +315,31 @@ struct SongDetailScreen: View {
     private var requestKey: String { source + "\n" + kind + "\n" + id }
     var body: some View {
         ScrollView {
-            VStack(spacing: 24) {
-                CoverArt(url: cover, title: title, radius: 27).frame(width: 224, height: 224).shadow(color: .black.opacity(0.12), radius: 22, y: 12).padding(.top, 18)
-                VStack(spacing: 8) {
-                    Text(title).font(.title2.bold()).multilineTextAlignment(.center)
-                    Text("\(source.uppercased()) · \(songs.count) 首歌曲").font(.subheadline).foregroundStyle(.secondary)
-                }
+            VStack(alignment: .leading, spacing: 18) {
+                let header = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 18))
+                header {
+                    CoverArt(url: cover, title: title, radius: 14).frame(width: 112, height: 112)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(kind == "album" ? "专辑" : (kind == "toplist" ? "排行榜" : "歌单"))
+                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Text(title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                        Text([client.searchSources.first { $0.id == source }?.name ?? source,
+                              loading && songs.isEmpty ? "" : "\(songs.count) 首歌曲"]
+                            .filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.padding(.vertical, 8)
                 if editable {
                     VStack(spacing: 10) {
                         Button { addSheet = true } label: { Label("添加其他歌曲", systemImage: "music.note.badge.plus").frame(maxWidth: .infinity).padding(.vertical, 7) }
                             .accessibilityIdentifier("playlist-add-songs")
-                        Button { importSheet = true } label: { Label("导入其他软件的歌单", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity).padding(.vertical, 7) }
+                        Button { importSheet = true } label: { Label("导入其他平台歌单", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity).padding(.vertical, 7) }
                             .accessibilityIdentifier("playlist-import")
                     }.buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 16))
                 }
                 if !songs.isEmpty {
-                    HStack(spacing: 14) {
+                    let controls = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+                    controls {
                         Button { model.play(songs) } label: { Label("播放", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 8) }.buttonStyle(.borderedProminent).foregroundStyle(MusicDesign.onAccent)
                         Button { model.play(songs.shuffled()) } label: { Label("随机播放", systemImage: "shuffle").frame(maxWidth: .infinity).padding(.vertical, 8) }.buttonStyle(.bordered)
                     }.buttonBorderShape(.roundedRectangle(radius: 16))
@@ -440,6 +428,7 @@ struct LibraryScreen: View {
     @EnvironmentObject private var client: NativeClient
     @EnvironmentObject private var model: AppModel
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var newCollection = false
     @State private var name = ""
     @State private var importing = false
@@ -448,14 +437,19 @@ struct LibraryScreen: View {
     var body: some View {
         List {
             Section {
-                NavigationLink { LocalMusicScreen() } label: { Label("本地音乐", systemImage: "music.note.house") }
-                NavigationLink { DownloadsScreen() } label: { Label("下载管理", systemImage: "arrow.down.circle") }
-                NavigationLink { UserPlaylistsScreen() } label: { Label("平台账号歌单", systemImage: "person.2.crop.square.stack") }
-                Button { importing = true } label: { Label("导入音频文件", systemImage: "square.and.arrow.down") }
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+                layout {
+                    NavigationLink { LocalMusicScreen() } label: {
+                        libraryTile("本地音乐", symbol: "internaldrive")
+                    }.accessibilityLabel("本地音乐")
+                    NavigationLink { UserPlaylistsScreen() } label: {
+                        libraryTile("平台账号歌单", symbol: "rectangle.stack.badge.person.crop")
+                    }.accessibilityLabel("平台账号歌单")
+                }.buttonStyle(.plain).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             }
             Section {
                 if client.collections.isEmpty {
-                    NativeEmptyState(symbol: "square.stack", title: "把喜欢的声音留下", detail: "收藏歌曲，或者创建你的第一张歌单。")
+                    NativeEmptyState(symbol: "square.stack", title: "尚无歌单", detail: "轻点右上角的加号，创建第一张歌单。")
                         .listRowBackground(Color.clear)
                 }
                 ForEach(client.collections, id: \.id) { collection in
@@ -473,7 +467,11 @@ struct LibraryScreen: View {
                     }
                 }
             } header: { HStack { Text("我的歌单"); Spacer(); Text("\(client.collections.count)") } }
-        }.scrollContentBackground(.hidden).background(MusicDesign.canvas(scheme)).navigationTitle("音乐库")
+            Section("文件") {
+                Button { importing = true } label: { Label("导入音频文件", systemImage: "square.and.arrow.down") }
+                NavigationLink { DownloadsScreen() } label: { Label("下载管理", systemImage: "arrow.down.circle") }
+            }
+        }.scrollContentBackground(.hidden).background(MusicDesign.canvas(scheme)).navigationTitle("音乐库").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { newCollection = true } label: { Image(systemName: "plus") }.accessibilityLabel("创建歌单") } }
             .alert("新建歌单", isPresented: $newCollection) {
                 TextField("歌单名称", text: $name)
@@ -494,6 +492,15 @@ struct LibraryScreen: View {
             }
             .task { model.perform { try await client.loadLibrary() } }.refreshable { try? await client.loadLibrary() }
     }
+    private func libraryTile(_ title: String, symbol: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: symbol).font(.title2.weight(.medium)).foregroundStyle(accent)
+            Text(title).font(.headline)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+        .background(MusicDesign.panel(scheme), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
 }
 
 struct LocalMusicScreen: View {
