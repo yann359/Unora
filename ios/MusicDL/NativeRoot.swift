@@ -89,7 +89,13 @@ struct NativeRoot: View {
     /// On older releases the inset belongs to the selected tab's navigation stack,
     /// so the player stays above the tab bar even on a pushed detail screen.
     @ViewBuilder private func stack<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        let stack = NavigationStack { content() }
+        let stack = NavigationStack { content()
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: 1)
+                    .background(MusicDesign.canvas(scheme), ignoresSafeAreaEdges: .bottom)
+                    .allowsHitTesting(false)
+            }
+        }
             .toolbarBackground(MusicDesign.canvas(scheme), for: .tabBar)
             .toolbarBackground(.visible, for: .tabBar)
         if #available(iOS 26.1, *) {

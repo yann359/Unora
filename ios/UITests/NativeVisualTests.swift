@@ -251,7 +251,7 @@ final class NativeVisualTests: XCTestCase {
         }
         app.tabBars.buttons["音乐库"].tap()
         app.buttons["本地音乐"].tap()
-        let song = app.buttons.containing(.staticText, identifier: "第一缕晨光").firstMatch
+        let song = app.buttons["local:preview-firstlight:"]
         XCTAssertTrue(song.waitForExistence(timeout: 8)); song.tap()
         XCTAssertTrue(app.buttons["展开播放器"].waitForExistence(timeout: 8))
         guard tapVisibleAccessory(app, id: "mini-player-play-pause") else { return }
@@ -331,7 +331,7 @@ final class NativeVisualTests: XCTestCase {
         defer { app.terminate() }
         app.tabBars.buttons["音乐库"].tap()
         app.buttons["本地音乐"].tap()
-        let song = app.buttons.containing(.staticText, identifier: "第一缕晨光").firstMatch
+        let song = app.buttons["local:preview-firstlight:"]
         XCTAssertTrue(song.waitForExistence(timeout: 8)); song.tap()
         XCTAssertTrue(app.buttons["暂停"].waitForExistence(timeout: 8))
         let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "正在播放"), object: app.buttons["暂停"])
@@ -364,7 +364,7 @@ final class NativeVisualTests: XCTestCase {
         defer { app.terminate() }
         app.tabBars.buttons["音乐库"].tap()
         app.buttons["本地音乐"].tap()
-        let song = app.buttons.containing(.staticText, identifier: "第一缕晨光").firstMatch
+        let song = app.buttons["local:preview-firstlight:"]
         XCTAssertTrue(song.waitForExistence(timeout: 8)); song.tap()
         XCTAssertTrue(app.buttons["暂停"].waitForExistence(timeout: 8))
         let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "正在播放"), object: app.buttons["暂停"])
@@ -447,10 +447,12 @@ final class NativeVisualTests: XCTestCase {
         XCTAssertTrue(app.buttons["apple-system-authorize"].isHittable)
         expandAccountSection("浏览器连接与开发者配置", in: app)
         let connect = app.buttons["apple-browser-connect"]
-        XCTAssertTrue(connect.waitForExistence(timeout: 8))
-        for _ in 0..<4 { if connect.isHittable { break }; app.swipeUp() }
+        for _ in 0..<5 { if connect.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(connect.isHittable)
         connect.tap()
-        XCTAssertTrue(app.staticTexts["服务配置不可用"].firstMatch.waitForExistence(timeout: 5))
+        let status = app.staticTexts["apple-browser-state"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.label.contains("服务配置不可用"))
         XCTAssertEqual(app.secureTextFields.count, 0)
         capture("apple-browser-real-service-unconfigured")
     }
@@ -506,7 +508,7 @@ final class NativeVisualTests: XCTestCase {
         app.tabBars.buttons["音乐库"].tap()
         XCTAssertTrue(app.buttons["本地音乐"].waitForExistence(timeout: 5))
         app.buttons["本地音乐"].tap()
-        XCTAssertTrue(app.buttons.containing(.staticText, identifier: "第一缕晨光").firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["local:preview-firstlight:"].waitForExistence(timeout: 5))
         capture("appearance-restored-library-preserved")
     }
 
@@ -514,7 +516,7 @@ final class NativeVisualTests: XCTestCase {
         let app = open("light", emptyPlayer: true)
         defer { app.terminate() }
         app.tabBars.buttons["音乐库"].tap(); app.buttons["本地音乐"].tap()
-        let song = app.buttons.containing(.staticText, identifier: "第一缕晨光").firstMatch
+        let song = app.buttons["local:preview-firstlight:"]
         XCTAssertTrue(song.waitForExistence(timeout: 8)); song.tap()
         let pause = app.buttons["mini-player-play-pause"]
         let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "正在播放"), object: pause)

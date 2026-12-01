@@ -75,7 +75,7 @@ jobs:
             "go-music-dl_darwin_${{ matrix.goarch }}.pkg"
 
           hdiutil create \
-            -volname "go-music-dl" \
+            -volname "Unora" \
             -srcfolder "${dmg_root}" \
             -ov \
             -format UDZO \
@@ -233,9 +233,9 @@ jobs:
           version: ${version}
           section: utils
           priority: optional
-          maintainer: guohuiyuan
-          description: Go desktop build of go-music-dl
-          homepage: https://github.com/guohuiyuan/go-music-dl
+          maintainer: yann359
+          description: Unora desktop music client
+          homepage: https://github.com/yann359/Unora
           license: AGPL-3.0
           contents:
             - src: ./dist/${{ matrix.binary_name }}
@@ -302,9 +302,9 @@ jobs:
             <key>CFBundleIdentifier</key>
             <string>com.guohuiyuan.musicdl.desktopgo</string>
             <key>CFBundleName</key>
-            <string>music-dl-desktop-go</string>
+            <string>Unora</string>
             <key>CFBundleDisplayName</key>
-            <string>music-dl-desktop-go</string>
+            <string>Unora</string>
             <key>CFBundlePackageType</key>
             <string>APPL</string>
             <key>CFBundleVersion</key>
@@ -332,7 +332,7 @@ jobs:
           rm -rf bundle
           mkdir -p bundle/dmg-root
           cp -R "${app_dir}" bundle/dmg-root/
-          create-dmg --volname "music-dl-desktop-go Installer" --window-pos 200 120 --window-size 800 400 --app-drop-link 600 185 "music-dl-desktop-go-macos-${{ matrix.goarch }}.dmg" "bundle/dmg-root"
+          create-dmg --volname "Unora Installer" --window-pos 200 120 --window-size 800 400 --app-drop-link 600 185 "music-dl-desktop-go-macos-${{ matrix.goarch }}.dmg" "bundle/dmg-root"
           productbuild --component "${app_dir}" /Applications "music-dl-desktop-go-macos-${{ matrix.goarch }}.pkg"
 
       - name: Package desktop_go (Windows)
@@ -810,9 +810,9 @@ jobs:
             <key>CFBundleIdentifier</key>
             <string>com.guohuiyuan.musicdl.desktoprust</string>
             <key>CFBundleName</key>
-            <string>music-dl-desktop-rust</string>
+            <string>Unora</string>
             <key>CFBundleDisplayName</key>
-            <string>music-dl-desktop-rust</string>
+            <string>Unora</string>
             <key>CFBundleIconFile</key>
             <string>music-dl-desktop-rust</string>
             <key>CFBundlePackageType</key>
@@ -835,7 +835,7 @@ jobs:
           codesign --verify --deep --strict bundle/music-dl-desktop-rust.app
 
           cp -R bundle/music-dl-desktop-rust.app bundle/dmg-root/
-          create-dmg --volname "music-dl-desktop-rust Installer" --window-pos 200 120 --window-size 800 400 --app-drop-link 600 185 "music-dl-desktop-rust-macos-${{ matrix.arch_name }}.dmg" "bundle/dmg-root"
+          create-dmg --volname "Unora Installer" --window-pos 200 120 --window-size 800 400 --app-drop-link 600 185 "music-dl-desktop-rust-macos-${{ matrix.arch_name }}.dmg" "bundle/dmg-root"
           productbuild --component bundle/music-dl-desktop-rust.app /Applications "music-dl-desktop-rust-macos-${{ matrix.arch_name }}.pkg"
 
       - name: Verify macOS Desktop Icon

@@ -49,6 +49,25 @@ jobs:
           python3 -m unittest discover -s ios/Tests -p 'test_ipa_*.py'
       - name: Build native unsigned IPA
         run: bash ios/scripts/package.sh
+      - name: Upload preview and matching source
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: Unora-unsigned
+          path: |
+            Unora.ipa
+            Unora.ipa.sha256
+            Unora-verification.json
+            Unora-source.txt
+            Unora-LICENSE.txt
+            Unora-ThirdPartyNotices.txt
+            Unora-source.zip
+            ios/NOTICE.md
+            docs/ios-native-audit.md
+            docs/ios-native-design.md
+            docs/ios-native-feature-matrix.md
+            PROJECT_STATUS.md
+          retention-days: 30
+          compression-level: 0
       - name: Build Go library for simulator
         run: bash ios/scripts/build-go.sh simulator
       - name: Test native queue in simulator
@@ -72,25 +91,6 @@ jobs:
           if [ -d ios/build/VisualTests.xcresult ]; then
             xcrun xcresulttool export attachments --path ios/build/VisualTests.xcresult --output-path ios/build/screenshots
           fi
-      - name: Upload preview and matching source
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: Unora-unsigned
-          path: |
-            Unora.ipa
-            Unora.ipa.sha256
-            Unora-verification.json
-            Unora-source.txt
-            Unora-LICENSE.txt
-            Unora-ThirdPartyNotices.txt
-            Unora-source.zip
-            ios/NOTICE.md
-            docs/ios-native-audit.md
-            docs/ios-native-design.md
-            docs/ios-native-feature-matrix.md
-            PROJECT_STATUS.md
-          retention-days: 30
-          compression-level: 0
       - name: Collect production simulator screenshots
         run: python3 ios/scripts/collect-screenshots.py ios/build/screenshots ios/build/product
       - uses: actions/upload-artifact@v7.0.2

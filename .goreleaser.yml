@@ -89,9 +89,9 @@ archives:
 
 nfpms:
   - license: AGPL 3.0
-    homepage: https://github.com/guohuiyuan/go-music-dl
+    homepage: https://github.com/yann359/Unora
     file_name_template: "go-music-dl_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
     formats:
       - deb
       - rpm
-    maintainer: guohuiyuan
+    maintainer: yann359

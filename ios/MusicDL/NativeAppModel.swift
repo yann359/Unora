@@ -15,11 +15,15 @@ final class AppModel: ObservableObject {
     private var starting = false
     private var ai: NativeAIConnection?
     private var restorePlayerOnForeground = false
+    #if DEBUG
     let isUITesting = ProcessInfo.processInfo.arguments.contains("--ui-testing")
+    #else
+    let isUITesting = false
+    #endif
 
     init(audio: AudioEngine? = nil) {
         if let audio { self.audio = audio }
-        else if ProcessInfo.processInfo.arguments.contains("--ui-testing") {
+        else if isUITesting {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("musicdl-ui-fixture.wav")
             let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
             if let file = try? AVAudioFile(forWriting: url, settings: format.settings),

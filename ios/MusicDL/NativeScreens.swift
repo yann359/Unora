@@ -55,7 +55,7 @@ struct SearchScreen: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(MusicDesign.canvas(scheme)).navigationTitle("搜索").navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "歌曲、歌手、专辑或歌单")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: typeSize.isAccessibilitySize ? "搜索音乐" : "歌曲、歌手、专辑或歌单")
         .searchSuggestions {
             ForEach(matchingHistory.prefix(4), id: \.self) { term in
                 Label(term, systemImage: "clock").searchCompletion(term)
@@ -70,7 +70,10 @@ struct SearchScreen: View {
         .onChange(of: scenePhase) { _, phase in if phase == .active && session.phase == .failed { search(refresh: true) } }
         .onAppear { if !query.isEmpty && session.phase == .idle { search() } }
         .onDisappear { session.suspend() }
-        .sheet(isPresented: $sourceSheet, onDismiss: { if !query.isEmpty { search() } }) {
+        .onChange(of: sourceSheet ? nil : sourcesJSON) { _, applied in
+            if applied != nil && !query.isEmpty { search() }
+        }
+        .sheet(isPresented: $sourceSheet) {
             NavigationStack {
                 List {
                     Section {
@@ -437,15 +440,12 @@ struct LibraryScreen: View {
     var body: some View {
         List {
             Section {
-                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-                layout {
-                    NavigationLink { LocalMusicScreen() } label: {
-                        libraryTile("本地音乐", symbol: "internaldrive")
-                    }.accessibilityLabel("本地音乐")
-                    NavigationLink { UserPlaylistsScreen() } label: {
-                        libraryTile("平台账号歌单", symbol: "rectangle.stack.badge.person.crop")
-                    }.accessibilityLabel("平台账号歌单")
-                }.buttonStyle(.plain).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                NavigationLink { LocalMusicScreen() } label: {
+                    Label("本地音乐", systemImage: "internaldrive").padding(.vertical, 6)
+                }
+                NavigationLink { UserPlaylistsScreen() } label: {
+                    Label("平台账号歌单", systemImage: "rectangle.stack.badge.person.crop").padding(.vertical, 6)
+                }
             }
             Section {
                 if client.collections.isEmpty {
@@ -491,14 +491,6 @@ struct LibraryScreen: View {
                 Button("取消", role: .cancel) { renaming = nil }
             }
             .task { model.perform { try await client.loadLibrary() } }.refreshable { try? await client.loadLibrary() }
-    }
-    private func libraryTile(_ title: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: symbol).font(.title2.weight(.medium)).foregroundStyle(accent)
-            Text(title).font(.headline)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-        .background(MusicDesign.panel(scheme), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
 }
