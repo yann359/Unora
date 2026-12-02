@@ -14,9 +14,10 @@ Unora 是一个独立维护的开源音乐客户端。iPhone 上可以从发现�
   <img src="docs/brand/screenshots/search.png" width="240" alt="搜索">
   <img src="docs/brand/screenshots/library.png" width="240" alt="音乐库">
   <img src="docs/brand/screenshots/profile.png" width="240" alt="我的">
+  <img src="docs/brand/screenshots/player-dark.png" width="240" alt="深色播放器">
 </p>
 
-iPhone 17 Pro Max 模拟器，Unora 1.0.0 · Build 102。更多验证页面见[模拟器报告](https://github.com/yann359/Unora/actions/runs/46599756049)。
+iPhone 17 Pro Max 模拟器，Unora 1.0.0 · Build 102。更多验证页面见[模拟器报告](https://github.com/yann359/Unora/actions/runs/46599756049)。 深色播放器画面使用随测试生成的封面和虚构曲目。
 
 ## 在 iPhone 上使用
 

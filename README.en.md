@@ -14,9 +14,10 @@ An independently maintained, open-source music client for iPhone. Explore playli
   <img src="docs/brand/screenshots/search.png" width="240" alt="Search">
   <img src="docs/brand/screenshots/library.png" width="240" alt="Library">
   <img src="docs/brand/screenshots/profile.png" width="240" alt="Profile">
+  <img src="docs/brand/screenshots/player-dark.png" width="240" alt="Dark player">
 </p>
 
-Unora 1.0.0 · Build 102 on an iPhone 17 Pro Max simulator. See the [simulator report](https://github.com/yann359/Unora/actions/runs/46599756049) for additional views.
+Unora 1.0.0 · Build 102 on an iPhone 17 Pro Max simulator. See the [simulator report](https://github.com/yann359/Unora/actions/runs/46599756049) for additional views. The dark player screenshot uses test artwork and a fictional track.
 
 ## Install
 
