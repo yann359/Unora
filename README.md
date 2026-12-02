@@ -8,6 +8,16 @@ Unora 是一个独立维护的开源音乐客户端。iPhone 上可以从发现�
 
 [English](README.en.md) · [下载安装](https://github.com/yann359/Unora/releases) · [开发状态](PROJECT_STATUS.md) · [更新记录](CHANGELOG.md)
 
+## 产品截图
+
+<p>
+  <img src="docs/brand/screenshots/search.png" width="240" alt="搜索">
+  <img src="docs/brand/screenshots/library.png" width="240" alt="音乐库">
+  <img src="docs/brand/screenshots/profile.png" width="240" alt="我的">
+</p>
+
+iPhone 17 Pro Max 模拟器，Unora 1.0.0 · Build 102。更多验证页面见[模拟器报告](https://github.com/yann359/Unora/actions/runs/46599756049)。
+
 ## 在 iPhone 上使用
 
 1. 从 Release 下载 `Unora.ipa`。同时提供 SHA-256、对应提交源码和第三方许可证。

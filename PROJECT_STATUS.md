@@ -12,7 +12,15 @@
 
 **公开发布审查**　Gitleaks 8.30.1 扫描源历史，定位一个硬编码公共服务示例 Token；仅在源码中移除两条未使用的示例常量，不迁移含旧值的历史对象。以原贡献和源提交建立快照提交，旧库作为可追溯备份。音乐授权和第三方许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。静态扫描不能证明第三方接口授权。
 
-**验收与后续**　Windows 已执行 Go 回归、JS 音频与中转测试、IPA 校验器测试。实际 iOS 构建、模拟器截图和验收以新仓库 Actions 及下方交付记录为准。真机需核对旧版覆盖安装后资料与账号、后台连续播放、控制中心、锁屏、灵动岛、耳机中断，以及有资格账号的真实授权。之后按设备记录决定修复优先级。
+## Build 102 验收与交付（2026-12-02）
+
+- 源码提交 `bc9aa9b5005c46f19aea1cbbf66dc7054e1e4244`，版本 1.0.0，最低 iOS 18.0。安装包为未签名 iPhoneOS arm64，包含新图标、AGPL、第三方许可证和对应源码提交。编译图标与主稿轮廓重合度 99.64%。[Release](https://github.com/yann359/Unora/releases/tag/build-102) · [直接下载 IPA](https://github.com/yann359/Unora/releases/download/build-102/Unora.ipa)
+- Swift 自动化 104/104。iPhone 17 Pro Max 模拟器（iOS 26.5 / Xcode 26.6）界面测试 16 通过、2 跳过、0 失败。跳过的是系统灵动岛点按和长按。Windows Go 全量回归、12 项 JavaScript 检查、7 项 IPA 校验器测试、Apple Music 中转 Linux CI 均通过。[iOS 构建与模拟器报告](https://github.com/yann359/Unora/actions/runs/46599756049) · [中转 CI](https://github.com/yann359/Unora/actions/runs/46595076643)
+- 模拟器验证涵盖真实推荐与搜索、全部在线来源入口、仅本地来源无结果、键盘、播放栏、歌词、真实搜索添加与文本导入后重启持久化、授权入口与未配置提示、深浅色及跟随系统、九种主题与搜索页辅助大字号。Build 101 暴露的音乐库点击冲突和搜索筛选刷新问题已修复。截图及各项证据随报告公开。README 展示无外部专辑封面的画面。[Build 101](https://github.com/yann359/Unora/actions/runs/46595076737)
+- IPA 文件 13,918,316 字节，SHA-256 `8b5c139e60a84019fc7647aa0823bdb606a63d89de511960ac3f21ce94907d05`。已核对 Actions 附件哈希、ZIP 完整性、对应源码归档 368 份文件、iPhoneOS 包结构、背景音频声明及显示名。REA 包检查证据 ID 为 `ev_4771f797b3a329113547a8fb439a5d937d12ae39a0fc441a7624e32ae7c93bea`。
+- 仍需 iPhone 真机验收：用原签名身份覆盖安装，以及检查旧账号、收藏、歌单和本地文件。实测 30 分钟后台与锁屏播放、控制中心、灵动岛、耳机中断、弱网恢复、主屏幕图标外观和有资格账号的真实授权。设备授权、商店上架及每个供应方的服务可用性仍有外部条件。
+- 后续优先记录上述设备证据，处理实际兼容性问题。当前阶段的 SwiftUI 验收使用一款 iPhone 模拟器。iOS 18、其他尺寸和 Android 安装包留待各自设备流程验收。
+
 
 ---
 

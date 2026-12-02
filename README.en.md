@@ -8,6 +8,16 @@ An independently maintained, open-source music client for iPhone. Explore playli
 
 [中文](README.md) · [Releases](https://github.com/yann359/Unora/releases) · [Project status](PROJECT_STATUS.md)
 
+## Screenshots
+
+<p>
+  <img src="docs/brand/screenshots/search.png" width="240" alt="Search">
+  <img src="docs/brand/screenshots/library.png" width="240" alt="Library">
+  <img src="docs/brand/screenshots/profile.png" width="240" alt="Profile">
+</p>
+
+Unora 1.0.0 · Build 102 on an iPhone 17 Pro Max simulator. See the [simulator report](https://github.com/yann359/Unora/actions/runs/46599756049) for additional views.
+
 ## Install
 
 Download `Unora.ipa` from a release, verify its SHA-256 and use SideStore or a compatible personal-signing tool to sign and install it. Back up your library before upgrading and use the same signing identity as the previous install. Requires iOS 18 or later. Matching source and third-party license texts accompany the IPA.
