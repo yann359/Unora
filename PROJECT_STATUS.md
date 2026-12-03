@@ -9,7 +9,7 @@
 
 ### Build 107 交付与验收
 
-- 源码 `2eca9105c55cd7fcdecd00553810a70b6129186d`。iPhoneOS arm64 未签名 IPA，最低 iOS 18。经 Actions 附件校验、IPA 结构校验、SHA-256 和 374 份对应源码逐文件比对。IPA 大小 13,984,620 字节，SHA-256 为 `d4fb765cea1382b4019201e228babdeb295bb62600af3b1a90de6c99ff904900`。[安装包与对应源码](https://github.com/yann359/Unora/actions/runs/47041527638/artifacts/15689685864)
+- 源码 `2eca9105c55cd7fcdecd00553810a70b6129186d`。iPhoneOS arm64 未签名 IPA，最低 iOS 18。经 Actions 附件校验、IPA 结构校验、SHA-256 和 374 份对应源码逐文件比对。IPA 大小 13,984,620 字节，SHA-256 为 `d4fb765cea1382b4019201e228babdeb295bb62600af3b1a90de6c99ff904900`。[直接下载 IPA](https://github.com/yann359/Unora/releases/download/build-107/Unora.ipa) · [Release 与对应源码](https://github.com/yann359/Unora/releases/tag/build-107)
 - Swift 109 项通过。iPhone 17 Pro Max 模拟器完成界面回归，涵盖浅深色底部工具栏、点击歌词定位、暂停拖动进度、恢复播放、切歌重置和逐行回退。实际截图核对了工具栏与播放控制之间的间距，以及拖动前后的歌词选中状态。系统灵动岛点按、长按仍因模拟器限制跳过。另有 Go 全量、JavaScript 12 项、IPA 校验器 7 项通过。[Actions 测试](https://github.com/yann359/Unora/actions/runs/47041527638) · [模拟器报告](https://github.com/yann359/Unora/actions/runs/47041527638/artifacts/15689998372)
 - Build 105 的旧断言仍把歌词文件标题作为应删除内容，已更新为验证标题不参与演唱时间轴。Build 106 的新增界面用例遇到系统无效点击坐标，已复用测试内的可见区域点击方式。Build 107 在相同应用实现上完成重测。
 - 下一步在 iPhone 上检查 ProMotion、耗电、长时间后台播放、锁屏和实际 AirPlay 路由。继续验证不同曲目的源时间轴质量、现场版与录音室版差异，以及旧版 iOS 的布局。
