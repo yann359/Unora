@@ -12,10 +12,13 @@ final class LyricsTests: XCTestCase {
         XCTAssertEqual(lines.count, 2)
         XCTAssertTrue(lines.allSatisfy { $0.time == nil })
     }
-    func testMetadataAndInlineTimeAreRemoved() {
+    func testMetadataStaysOutOfSungLyricsAndInlineTagsAreHidden() {
         let lines = LyricLine.parse("[ti:歌名]\n[00:01.00]<00:01.00>第一<00:01.50>句")
-        XCTAssertEqual(lines.first?.text, "第一句")
-        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines.filter(\.credit).map(\.text), ["歌名"])
+        let sung = lines.filter { !$0.credit }
+        XCTAssertEqual(sung.map(\.text), ["第一句"])
+        XCTAssertEqual(sung.first?.segments.compactMap(\.start), [1, 1.5])
+        XCTAssertNil(LyricTimeline(lines).current(at: 0.5))
     }
 
     func testLibraryVerbatimWordBoundariesNeverDuplicateWholeLines() {
