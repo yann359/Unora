@@ -118,9 +118,12 @@ final class LyricsTests: XCTestCase {
 
     func testQRCEnvelopeAndMalformedTimingDowngrade() {
         let qrc = """
-        <?xml version="1.0"?><QrcInfos><Lyric_1 LyricContent="[1000,2000]你(1000,500)好(1600,1000)"/></QrcInfos>
+        <?xml version="1.0"?><QrcInfos><Lyric_1 LyricContent="[1000,2000]你(1000,500)好(1600,1000)
+        [4000,2000]新(4000,500)句(4500,1000)"/></QrcInfos>
         """
-        XCTAssertEqual(LyricLine.parse(qrc).first?.segments.map(\.text), ["你", "好"])
+        let lines = LyricLine.parse(qrc)
+        XCTAssertEqual(lines.first?.segments.map(\.text), ["你", "好"])
+        XCTAssertEqual(lines.last?.segments.map(\.text), ["新", "句"])
         XCTAssertFalse(LyricLine.parse("[00:02.00]<00:04.00>甲<00:03.00>乙").first?.isWordTimed ?? true)
         XCTAssertTrue(LyricLine.parse("<!DOCTYPE tt><tt><body><p>wrong</p></body></tt>").isEmpty)
     }

@@ -355,6 +355,16 @@ final class NativeVisualTests: XCTestCase {
         XCTAssertTrue(second.isSelected)
         XCTAssertEqual(play.label, "播放")
         capture("unora-word-lyrics-paused-seek")
+        let progress = app.sliders["播放进度"]
+        XCTAssertTrue(progress.exists)
+        let thumb = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
+        let destination = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.5))
+        thumb.press(forDuration: 0.08, thenDragTo: destination)
+        let third = app.buttons["lyric-line-2"]
+        let scrubbed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in third.exists && third.isSelected }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [scrubbed], timeout: 5), .completed)
+        XCTAssertEqual(play.label, "播放")
+        capture("unora-word-lyrics-paused-scrub")
         play.tap()
         XCTAssertEqual(play.label, "暂停")
         app.buttons["下一首"].tap()

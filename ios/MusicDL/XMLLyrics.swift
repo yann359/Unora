@@ -28,11 +28,21 @@ final class XMLLyrics: NSObject, XMLParserDelegate {
     private var tickRate = 1.0
     private static let offset = LyricPattern(#"^(\d{1,12}(?:\.\d{1,9})?)(ms|h|m|s|f|t)$"#)
     private static let frames = LyricPattern(#"^(\d{1,6}:\d{2}:\d{2}):(\d{2,})(?:\.(\d+))?$"#)
+    private static let qrcAttribute = LyricPattern(#"(?s)<Lyric_1\b[^>]*\bLyricContent\s*=\s*"([^"]*)""#)
 
     static func read(_ raw: String) -> [LyricLine] {
         guard !raw.uppercased().contains("<!DOCTYPE") else { return [] }
+        // XML normalizes literal newlines in attributes to spaces. In QRC the
+        // LyricContent attribute uses them to separate physical lyric lines.
+        var input = raw
+        if let match = qrcAttribute.matches(raw).first, match[1].contains(where: \.isNewline) {
+            let content = match[1].replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n").replacingOccurrences(of: "\n", with: "&#10;")
+            let tag = match[0].replacingOccurrences(of: match[1], with: content)
+            input = (raw as NSString).replacingCharacters(in: match.range, with: tag)
+        }
         let document = XMLLyrics()
-        let parser = XMLParser(data: Data(raw.utf8))
+        let parser = XMLParser(data: Data(input.utf8))
         parser.shouldResolveExternalEntities = false
         parser.delegate = document
         guard parser.parse() else { return [] }

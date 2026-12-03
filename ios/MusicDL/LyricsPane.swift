@@ -58,12 +58,13 @@ private struct LyricScroll: View {
                         .accessibilityIdentifier("lyric-timing-mode")
                     Spacer(minLength: 4)
                     if !following {
-                        Button("跟随播放", systemImage: "location") {
+                        Button {
                             following = true
                             scroll(to: cue, proxy: proxy)
-                        }.labelStyle(.iconOnly).accessibilityLabel("跟随播放")
-                            .frame(minWidth: 44, minHeight: 44)
-                            .accessibilityIdentifier("lyric-follow")
+                        } label: {
+                            Image(systemName: "location").frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }.accessibilityLabel("跟随播放").accessibilityIdentifier("lyric-follow")
                     }
                 }.frame(minHeight: 44)
 
@@ -123,6 +124,7 @@ private struct LyricScroll: View {
             } else {
                 Text(line.text)
                     .foregroundStyle((active || line.time == nil && !line.credit) ? Color.primary : .secondary)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: active)
             }
         }
         .font(line.credit ? .footnote.weight(.medium) : .title2.bold())

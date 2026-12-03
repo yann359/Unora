@@ -622,7 +622,14 @@ func nativeLyric(params map[string]json.RawMessage) (interface{}, error) {
 		lyrics.Text, err = readLocalMusicLyrics(track.absPath, ".yrc", ".qrc", ".krc", ".ttml")
 		lyrics.SameTrack = true
 		if err != nil {
-			return nil, err
+			switch core.LyricFailureKind(err) {
+			case "missing":
+				return lyrics, nil
+			case "format":
+				return nil, errors.New("歌词内容暂时无法读取，请重试。")
+			default:
+				return nil, err
+			}
 		}
 	} else {
 		lyrics, err = resilientNativeLyrics(song, filepath.Join("data", "cache", "native-lyrics"))
