@@ -28,31 +28,38 @@ func nativeLyricIdentity(song *model.Song) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-type nativeCachedLyric struct {
-	Identity string
-	Text     string
-	Saved    time.Time
+type nativeLyricDocument struct {
+	Text      string `json:"text"`
+	SameTrack bool   `json:"same_track"`
 }
 
-func readNativeLyricCache(dir, key string) string {
+type nativeCachedLyric struct {
+	Identity  string
+	Text      string
+	Saved     time.Time
+	SameTrack *bool
+}
+
+func readNativeLyricCache(dir, key string) nativeCachedLyric {
 	data, err := os.ReadFile(filepath.Join(dir, key+".json"))
 	if err != nil || len(data) > 3<<20 {
-		return ""
+		return nativeCachedLyric{}
 	}
 	var value nativeCachedLyric
 	if json.Unmarshal(data, &value) != nil || value.Identity != key || time.Since(value.Saved) < 0 || time.Since(value.Saved) > 30*24*time.Hour {
-		return ""
+		return nativeCachedLyric{}
 	}
-	return value.Text
+	return value
 }
-func writeNativeLyricCache(dir, key, text string) {
+func writeNativeLyricCache(dir, key string, lyric nativeLyricDocument) {
+	text := lyric.Text
 	if strings.TrimSpace(text) == "" || len(text) > 2<<20 {
 		return
 	}
 	if os.MkdirAll(dir, 0700) != nil {
 		return
 	}
-	data, _ := json.Marshal(nativeCachedLyric{key, text, time.Now()})
+	data, _ := json.Marshal(nativeCachedLyric{key, text, time.Now(), &lyric.SameTrack})
 	file, err := os.CreateTemp(dir, ".lyric-*")
 	if err != nil {
 		return
@@ -198,38 +205,45 @@ func fallbackNativeLyrics(ctx context.Context, song *model.Song) string {
 	return ""
 }
 
-func resilientNativeLyrics(song *model.Song, dir string) (string, error) {
+func resilientNativeLyrics(song *model.Song, dir string) (nativeLyricDocument, error) {
 	start := time.Now()
 	key := nativeLyricIdentity(song)
-	if text := readNativeLyricCache(dir, key); text != "" {
+	cached := readNativeLyricCache(dir, key)
+	if cached.Text != "" && cached.SameTrack != nil {
 		nativeTiming("lyric cache=hit", start, nil)
-		return text, nil
+		return nativeLyricDocument{cached.Text, *cached.SameTrack}, nil
 	}
 	nativeTiming("lyric cache=miss", start, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
 	defer cancel()
 	text, err := retryNativeLyrics(ctx, song)
+	sameTrack := true
 	if err != nil || strings.TrimSpace(text) == "" {
 		if fallback := fallbackNativeLyrics(ctx, song); fallback != "" {
 			text = fallback
+			sameTrack = false
 			err = nil
 		}
+	}
+	if (err != nil || text == "") && cached.Text != "" {
+		return nativeLyricDocument{Text: cached.Text}, nil
 	}
 	if err != nil {
 		kind := core.LyricFailureKind(err)
 		if kind == "missing" {
-			return "", nil
+			return nativeLyricDocument{}, nil
 		}
 		messages := map[string]string{"network": "网络暂时中断，请重试。", "server": "歌词服务暂时繁忙，请稍后重试。", "format": "歌词内容暂时无法读取，请重试。", "authorization": "此来源的歌词暂时无法访问，请检查账号授权。"}
 		message := messages[kind]
 		if message == "" {
 			message = "歌词来源暂时不可用，请稍后重试。"
 		}
-		return "", errors.New(message)
+		return nativeLyricDocument{}, errors.New(message)
 	}
-	writeNativeLyricCache(dir, key, text)
+	document := nativeLyricDocument{Text: text, SameTrack: sameTrack}
+	writeNativeLyricCache(dir, key, document)
 	pruneNativeLyricCache(dir)
-	return text, nil
+	return document, nil
 }
 
 func pruneNativeLyricCache(dir string) {

@@ -319,11 +319,50 @@ final class NativeVisualTests: XCTestCase {
         app.buttons["展开播放器"].tap()
         XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
         app.buttons["歌词"].tap()
-        XCTAssertTrue(app.buttons["作曲：周杰伦"].waitForExistence(timeout: 8))
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "作曲：周杰伦")).count, 1)
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "编曲：林迈可")).count, 1)
+        XCTAssertTrue(app.staticTexts["作曲：周杰伦"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "作曲：周杰伦")).count, 1)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "编曲：林迈可")).count, 1)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "重复副歌")).count, 2)
         capture("deduplicated-credits-preserved-chorus")
+    }
+
+    func testWordLyricsFollowRealPlayerClockAndResetForNextTrack() {
+        let app = open("dark", emptyPlayer: true, extra: ["--ui-word-lyrics"])
+        defer { app.terminate() }
+        app.tabBars.buttons["音乐库"].tap()
+        app.buttons["本地音乐"].tap()
+        let song = app.buttons["local:preview-firstlight:"]
+        XCTAssertTrue(song.waitForExistence(timeout: 8))
+        song.tap()
+        let openPlayer = app.buttons["open-player"]
+        XCTAssertTrue(openPlayer.waitForExistence(timeout: 8))
+        openPlayer.tap()
+        let lyrics = app.buttons["歌词"]
+        let play = app.buttons["full-player-play-pause"]
+        XCTAssertTrue(lyrics.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(lyrics.frame.minY - play.frame.maxY, 14)
+        XCTAssertLessThan(app.frame.maxY - lyrics.frame.maxY, 90)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "队列就绪")).firstMatch.exists)
+        lyrics.tap()
+        let mode = app.staticTexts["lyric-timing-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 8))
+        XCTAssertTrue(mode.label.contains("逐字"))
+        XCTAssertEqual(play.label, "暂停")
+        play.tap()
+        let second = app.buttons["lyric-line-1"]
+        XCTAssertTrue(second.waitForExistence(timeout: 6))
+        second.tap()
+        XCTAssertTrue(second.isSelected)
+        XCTAssertEqual(play.label, "播放")
+        capture("unora-word-lyrics-paused-seek")
+        play.tap()
+        XCTAssertEqual(play.label, "暂停")
+        app.buttons["下一首"].tap()
+        XCTAssertTrue(app.buttons["lyric-line-0"].waitForExistence(timeout: 8))
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "逐行"), object: mode)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed)
+        XCTAssertFalse(app.buttons["你好 Unora"].exists)
+        capture("unora-lyric-source-line-only")
     }
 
     func testSystemMediaIslandTapWhenExposedBySimulator() throws {

@@ -7,47 +7,200 @@ enum LyricLoadError: LocalizedError {
     }
 }
 
+struct LyricSegment: Hashable {
+    let text: String
+    let start: Double?
+    let end: Double?
+
+    func progress(at position: Double) -> Double {
+        guard let start, position >= start else { return 0 }
+        guard let end, end > start else { return 1 }
+        return min(1, (position - start) / (end - start))
+    }
+}
+
 struct LyricLine: Identifiable, Equatable {
-    var id: Int
+    var id = 0
     var time: Double?
     var text: String
-    static func parse(_ raw: String) -> [LyricLine] {
-        let expression = try! NSRegularExpression(pattern: "\\[(\\d+):(\\d+(?:\\.\\d+)?)\\]")
-        let inline = try! NSRegularExpression(pattern: "<\\d+:\\d+(?:\\.\\d+)?>")
-        let prefix = try! NSRegularExpression(pattern: "^\\s*(?:\\[\\d+:\\d+(?:\\.\\d+)?\\])+")
-        var offset = 0.0
-        if let match = raw.range(of: "\\[offset:-?\\d+\\]", options: .regularExpression) {
-            offset = (Double(raw[match].dropFirst(8).dropLast()) ?? 0) / 1000
-        }
-        var values: [(Double?, String)] = []
+    var end: Double? = nil
+    var segments: [LyricSegment] = []
+    var credit = false
+
+    var isWordTimed: Bool { segments.contains { $0.start != nil } && !credit }
+
+    static func parse(_ raw: String, songTitle: String = "") -> [LyricLine] {
+        guard raw.utf8.count <= 2 * 1024 * 1024 else { return [] }
+        let raw = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+        let xml = raw.hasPrefix("<")
+        let lines = xml && (raw.contains("<tt") || raw.contains(":tt") || raw.contains("<Lyric_1"))
+            ? XMLLyrics.read(raw) : parseText(raw)
         var credits = Set<String>()
-        for line in raw.components(separatedBy: .newlines) {
-            let string = line as NSString
-            let matches = expression.matches(in: line, range: NSRange(location: 0, length: string.length))
-            let withoutTimes = expression.stringByReplacingMatches(in: line, range: NSRange(location: 0, length: string.length), withTemplate: "")
-            var text = inline.stringByReplacingMatches(in: withoutTimes, range: NSRange(location: 0, length: (withoutTimes as NSString).length), withTemplate: "").trimmingCharacters(in: .whitespaces)
-            if text.isEmpty || (matches.isEmpty && text.hasPrefix("[")) { continue }
-            if let credit = normalizedCredit(text) {
-                if !credits.insert(credit.key).inserted { continue }
-                text = credit.text
-            } else { credits.removeAll() }
-            if matches.isEmpty { values.append((nil, text)) }
-            else {
-                // Only consecutive tags BEFORE the first word denote repeated
-                // whole lines. Tags within/after words denote word boundaries.
-                let prefixEnd = prefix.firstMatch(in: line, range: NSRange(location: 0, length: string.length)).map { NSMaxRange($0.range) } ?? 0
-                let starts = matches.filter { NSMaxRange($0.range) <= prefixEnd }
-                for match in (normalizedCredit(text) == nil ? starts : Array(starts.prefix(1))) {
-                    values.append((max(0, (Double(string.substring(with: match.range(at: 1))) ?? 0) * 60 + (Double(string.substring(with: match.range(at: 2))) ?? 0) + offset), text))
+        var seenSongTitle = false
+        let title = songTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsed = lines.compactMap { input -> LyricLine? in
+            var line = input
+            if let info = normalizedCredit(line.text) {
+                guard credits.insert(info.key).inserted else { return nil }
+                line.text = info.text
+                line.credit = true
+            } else if !seenSongTitle && !title.isEmpty && line.text == title
+                        && (line.time ?? 0) <= 1 && !line.isWordTimed {
+                line.credit = true
+            } else if !line.credit {
+                seenSongTitle = true
+                credits.removeAll()
+            }
+            if line.credit { line.segments = [] }
+            return line
+        }
+        let ordered = parsed.enumerated().sorted { a, b in
+            let lhs = a.element.time ?? -.infinity, rhs = b.element.time ?? -.infinity
+            return lhs == rhs ? a.offset < b.offset : lhs < rhs
+        }
+        return ordered.enumerated().map { index, item in
+            var line = item.element
+            line.id = index
+            return line
+        }
+    }
+
+    private static let square = LyricPattern(#"\[(\d{1,5}:\d{1,2}(?:\.\d{1,6})?)\]"#)
+    private static let angle = LyricPattern(#"<(\d{1,5}:\d{1,2}(?:\.\d{1,6})?)>"#)
+    private static let stampLine = LyricPattern(#"^\[(\d{1,12}),(\d{1,12})\]"#)
+    private static let yrc = LyricPattern(#"\((\d{1,12}),(\d{1,12}),\d+\)"#)
+    private static let qrc = LyricPattern(#"\((\d{1,12}),(\d{1,12})\)"#)
+    private static let krc = LyricPattern(#"<(\d{1,12}),(\d{1,12}),\d+>"#)
+    private static let header = LyricPattern(#"^\[([a-zA-Z]+):([^\]]*)\]$"#)
+
+    private static func parseText(_ raw: String) -> [LyricLine] {
+        let rows = raw.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        let offset = rows.lazy.compactMap { row -> Double? in
+            guard let match = header.matches(row).first, match[1].lowercased() == "offset",
+                  let value = Double(match[2]), value.isFinite else { return nil }
+            return value / 1000
+        }.first ?? 0
+        return rows.flatMap { row -> [LyricLine] in
+            if row.hasPrefix("{"), row.hasSuffix("}"),
+               let object = try? JSONSerialization.jsonObject(with: Data(row.utf8)) as? [String: Any],
+               object["t"] is NSNumber, object["c"] is [Any] { return [] }
+            if let match = header.matches(row).first {
+                guard match[1].lowercased() == "ti", !match[2].isEmpty else { return [] }
+                return [LyricLine(time: nil, text: match[2], credit: true)]
+            }
+            if let match = stampLine.matches(row).first,
+               let start = milliseconds(match[1]), let duration = milliseconds(match[2]) {
+                return [parseMillisecondLine(tail(row, after: match.range), start: start, end: start + duration).shifted(offset)]
+            }
+            return parseLRC(row).map { $0.shifted(offset) }
+        }
+    }
+
+    private static func parseLRC(_ row: String) -> [LyricLine] {
+        let brackets = square.matches(row)
+        let angles = angle.matches(row)
+        var prefixEnd = 0
+        let starts = brackets.prefix { match in
+            guard match.range.location == prefixEnd else { return false }
+            prefixEnd = NSMaxRange(match.range)
+            return true
+        }.compactMap { LyricTimestamp.clock($0[1]) }
+        let body = (row as NSString).substring(from: prefixEnd)
+        let text = stripped(body).trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return [] }
+        if !angles.isEmpty {
+            let markers = angle.matches(body)
+            let firstStart = starts.first ?? markers.first.flatMap { LyricTimestamp.clock($0[1]) }
+            let segments = absoluteSegments(body, markers, initial: firstStart)
+            return [LyricLine(time: firstStart, text: text, end: segments.last?.end, segments: valid(segments))]
+        }
+        let markers = square.matches(body)
+        if markers.count > 1 || (starts.count > 1 && markers.count == 1 && NSMaxRange(markers[0].range) == (body as NSString).length) {
+            let initial = starts.last
+            let segments = absoluteSegments(body, markers, initial: initial)
+            return [LyricLine(time: starts.first, text: text, end: segments.last?.end, segments: valid(segments))]
+        }
+        if let boundary = markers.first, NSMaxRange(boundary.range) < (body as NSString).length, starts.count == 1 {
+            // A boundary inside the line separates two sung segments. A solitary closing tag
+            // also occurs in the library's line-only conversion and carries no word timing.
+            let segments = absoluteSegments(body, markers, initial: starts.first)
+            return [LyricLine(time: starts.first, text: text, segments: valid(segments))]
+        }
+        if starts.isEmpty { return [LyricLine(time: nil, text: text)] }
+        return starts.map { LyricLine(time: $0, text: text) }
+    }
+
+    private static func absoluteSegments(_ body: String, _ markers: [LyricPattern.Match], initial: Double?) -> [LyricSegment] {
+        var previous = initial, cursor = 0
+        var segments: [LyricSegment] = []
+        let ns = body as NSString
+        for marker in markers {
+            let text = ns.substring(with: NSRange(location: cursor, length: marker.range.location - cursor))
+            let next = LyricTimestamp.clock(marker[1])
+            if !text.isEmpty { segments.append(LyricSegment(text: text, start: previous, end: next)) }
+            previous = next
+            cursor = NSMaxRange(marker.range)
+        }
+        if cursor < ns.length {
+            segments.append(LyricSegment(text: ns.substring(from: cursor), start: previous, end: nil))
+        }
+        return segments
+    }
+
+    private static func parseMillisecondLine(_ body: String, start: Double, end: Double) -> LyricLine {
+        let prefixMarkers = krc.matches(body)
+        let markers = prefixMarkers.isEmpty ? yrc.matches(body) : prefixMarkers
+        let ns = body as NSString
+        var segments: [LyricSegment] = []
+        if !markers.isEmpty {
+            for (i, marker) in markers.enumerated() {
+                let textStart = NSMaxRange(marker.range)
+                let textEnd = i + 1 < markers.count ? markers[i + 1].range.location : ns.length
+                if textEnd > textStart, let ms = milliseconds(marker[1]), let duration = milliseconds(marker[2]) {
+                    let time = ms + (prefixMarkers.isEmpty ? 0 : start)
+                    segments.append(LyricSegment(text: ns.substring(with: NSRange(location: textStart, length: textEnd - textStart)), start: time, end: time + duration))
                 }
             }
+        } else {
+            var cursor = 0
+            for marker in qrc.matches(body) {
+                if marker.range.location > cursor, let time = milliseconds(marker[1]), let duration = milliseconds(marker[2]) {
+                    let text = ns.substring(with: NSRange(location: cursor, length: marker.range.location - cursor))
+                    segments.append(LyricSegment(text: text, start: time, end: time + duration))
+                }
+                cursor = NSMaxRange(marker.range)
+            }
+            if cursor < ns.length && !segments.isEmpty {
+                segments.append(LyricSegment(text: ns.substring(from: cursor), start: nil, end: nil))
+            }
         }
-        if values.contains(where: { $0.0 != nil }) {
-            values = values.enumerated().filter { $0.element.0 != nil }.sorted {
-                $0.element.0! == $1.element.0! ? $0.offset < $1.offset : $0.element.0! < $1.element.0!
-            }.map(\.element)
+        let text = segments.isEmpty ? body : segments.map(\.text).joined()
+        return LyricLine(time: start, text: text.trimmingCharacters(in: .whitespaces), end: end, segments: valid(segments))
+    }
+
+    static func valid(_ segments: [LyricSegment]) -> [LyricSegment] {
+        var last = -Double.infinity
+        for segment in segments {
+            if let start = segment.start {
+                guard start >= last, segment.end.map({ $0 >= start }) ?? true else { return [] }
+                last = start
+            }
         }
-        return values.enumerated().map { LyricLine(id: $0.offset, time: $0.element.0, text: $0.element.1) }
+        return segments
+    }
+
+    private static func stripped(_ text: String) -> String { angle.removingMatches(in: square.removingMatches(in: text)) }
+    private static func tail(_ text: String, after range: NSRange) -> String { (text as NSString).substring(from: NSMaxRange(range)) }
+    private static func milliseconds(_ value: String) -> Double? { Double(value).map { $0 / 1000 } }
+
+    private func shifted(_ offset: Double) -> LyricLine {
+        guard offset != 0 else { return self }
+        var line = self
+        func shift(_ time: Double?) -> Double? { time.map { max(0, $0 + offset) } }
+        line.time = shift(time)
+        line.end = shift(end)
+        line.segments = segments.map { LyricSegment(text: $0.text, start: shift($0.start), end: shift($0.end)) }
+        return line
     }
 
     private static func normalizedCredit(_ text: String) -> (key: String, text: String)? {
@@ -64,3 +217,78 @@ struct LyricLine: Identifiable, Equatable {
     }
 }
 
+
+struct LyricPattern {
+    struct Match {
+        let range: NSRange
+        let fields: [String]
+        subscript(_ index: Int) -> String { fields[index] }
+    }
+
+    private let expression: NSRegularExpression
+    init(_ pattern: String) { expression = try! NSRegularExpression(pattern: pattern) }
+
+    func matches(_ text: String) -> [Match] {
+        let ns = text as NSString
+        return expression.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { match in
+            Match(range: match.range, fields: (0..<match.numberOfRanges).map {
+                let range = match.range(at: $0)
+                return range.location == NSNotFound ? "" : ns.substring(with: range)
+            })
+        }
+    }
+
+    func removingMatches(in text: String) -> String {
+        expression.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
+    }
+}
+
+enum LyricTimestamp {
+    static func clock(_ value: String) -> Double? {
+        let fields = value.split(separator: ":", omittingEmptySubsequences: false)
+        guard (2...3).contains(fields.count) else { return nil }
+        let numbers = fields.compactMap { Double($0) }
+        guard numbers.count == fields.count, numbers.allSatisfy({ $0.isFinite && $0 >= 0 }) else { return nil }
+        return numbers.reduce(0) { $0 * 60 + $1 }
+    }
+}
+
+struct LyricTimeline {
+    struct Cue: Equatable {
+        let start: Double
+        var lines: [Int]
+    }
+
+    let lines: [LyricLine]
+    let cues: [Cue]
+    var hasWordTimings: Bool { lines.contains(where: \.isWordTimed) }
+
+    init(_ lines: [LyricLine] = []) {
+        self.lines = lines
+        var cues: [Cue] = []
+        for line in lines where !line.credit {
+            guard let start = line.time else { continue }
+            if let last = cues.last, last.start == start {
+                cues[cues.count - 1].lines.append(line.id)
+            } else { cues.append(Cue(start: start, lines: [line.id])) }
+        }
+        self.cues = cues
+    }
+
+    func current(at position: Double) -> Cue? {
+        var low = 0, high = cues.count
+        while low < high {
+            let mid = (low + high) / 2
+            if cues[mid].start <= position { low = mid + 1 } else { high = mid }
+        }
+        guard low > 0 else { return nil }
+        return cues[low - 1]
+    }
+
+    func segment(at position: Double, in line: LyricLine) -> Int? {
+        line.segments.lastIndex { segment in
+            guard let start = segment.start, start <= position else { return false }
+            return segment.end.map { position < $0 } ?? true
+        }
+    }
+}

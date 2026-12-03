@@ -25,6 +25,21 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     @Published private(set) var isPlaying = false
     @Published private(set) var waiting = false
     var currentSong: Song? { songs.indices.contains(index) ? songs[index] : nil }
+    var playerFacingError: String? { playbackError }
+
+    /// Read the current item clock directly. Visual refresh never extrapolates time.
+    func lyricPosition(for key: String) -> Double {
+        guard let item = player.currentItem, let itemIndex = itemIndices[ObjectIdentifier(item)],
+              songs.indices.contains(itemIndex), songs[itemIndex].key == key else { return 0 }
+        let time = player.currentTime().seconds
+        return time.isFinite ? max(0, time) : 0
+    }
+
+    var canUseExactLyricTiming: Bool {
+        guard let item = player.currentItem, let source = itemSources[ObjectIdentifier(item)],
+              let song = currentSong else { return true }
+        return source == song.source
+    }
     var playbackRate: Float { speed }
     var loopMode: String { loop }
     var orderMode: String { order }

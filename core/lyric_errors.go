@@ -3,6 +3,7 @@ package core
 // Shared lyric decoding and retry classification for retained sources.
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"io"
 	"regexp"
@@ -15,6 +16,7 @@ import (
 
 var lyricTimeMarkers = regexp.MustCompile(`\[\d+:\d+(?:\.\d+)?\]|<\d+:\d+(?:\.\d+)?>`)
 var lyricHeaderLine = regexp.MustCompile(`^\[[A-Za-z]+:[^\]]*\]$`)
+var millisecondLyricLine = regexp.MustCompile(`(?m)^\s*\[\d{1,12},\d{1,12}\]`)
 
 type LyricFailure struct {
 	Kind string
@@ -70,7 +72,26 @@ func DecodeLyricText(body []byte, contentType string) (string, error) {
 	}
 	text := strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff"))
 	lower := strings.ToLower(text)
-	if strings.Contains(lower, "<html") || strings.HasPrefix(lower, "<!doctype") || strings.HasPrefix(lower, "<?xml") || strings.HasPrefix(text, "{") {
+	if strings.HasPrefix(lower, "<?xml") || strings.HasPrefix(lower, "<tt") || strings.HasPrefix(lower, "<qrcinfos") {
+		decoder := xml.NewDecoder(strings.NewReader(text))
+		for {
+			token, err := decoder.Token()
+			if err != nil {
+				break
+			}
+			if root, ok := token.(xml.StartElement); ok {
+				if root.Name.Local == "tt" || root.Name.Local == "QrcInfos" {
+					return text, nil
+				}
+				break
+			}
+			if _, ok := token.(xml.Directive); ok {
+				break
+			}
+		}
+		return "", &LyricFailure{"format", errors.New("response is not supported lyric XML")}
+	}
+	if strings.Contains(lower, "<html") || strings.HasPrefix(lower, "<!doctype") || (strings.HasPrefix(text, "{") && !millisecondLyricLine.MatchString(text)) {
 		return "", &LyricFailure{"format", errors.New("response is not lyric text")}
 	}
 	if text == "" {

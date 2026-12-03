@@ -26,9 +26,10 @@ final class AppModel: ObservableObject {
         else if isUITesting {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("musicdl-ui-fixture.wav")
             let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+            let frameCount: AVAudioFrameCount = ProcessInfo.processInfo.arguments.contains("--ui-word-lyrics") ? 48000 * 60 : 48000 * 8
             if let file = try? AVAudioFile(forWriting: url, settings: format.settings),
-               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48000 * 8) {
-                buffer.frameLength = 48000 * 8
+               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) {
+                buffer.frameLength = frameCount
                 memset(buffer.floatChannelData![0], 0, Int(buffer.frameLength) * MemoryLayout<Float>.size)
                 try? file.write(from: buffer)
             }

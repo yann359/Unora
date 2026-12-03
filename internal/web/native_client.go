@@ -613,23 +613,24 @@ func nativeLyric(params map[string]json.RawMessage) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	var text string
+	var lyrics nativeLyricDocument
 	if isLocalMusicSource(song.Source) {
 		track, err := localMusicTrackByID(song.ID)
 		if err != nil {
 			return nil, err
 		}
-		text, err = readLocalMusicLyrics(track.absPath)
+		lyrics.Text, err = readLocalMusicLyrics(track.absPath, ".yrc", ".qrc", ".krc", ".ttml")
+		lyrics.SameTrack = true
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		text, err = resilientNativeLyrics(song, filepath.Join("data", "cache", "native-lyrics"))
+		lyrics, err = resilientNativeLyrics(song, filepath.Join("data", "cache", "native-lyrics"))
 		if err != nil {
 			return nil, err
 		}
 	}
-	return map[string]string{"text": formatLyricForMode(text, "auto")}, nil
+	return lyrics, nil
 }
 
 func nativeSaveSettings(params map[string]json.RawMessage) (interface{}, error) {

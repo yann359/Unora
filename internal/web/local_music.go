@@ -1555,7 +1555,7 @@ func readLocalMusicPicture(audioPath string) (*tag.Picture, error) {
 	return metadata.Picture(), nil
 }
 
-func readLocalMusicLyrics(audioPath string) (string, error) {
+func readLocalMusicLyrics(audioPath string, additionalExts ...string) (string, error) {
 	file, err := os.Open(audioPath)
 	if err == nil {
 		metadata, readErr := tag.ReadFrom(file)
@@ -1569,13 +1569,29 @@ func readLocalMusicLyrics(audioPath string) (string, error) {
 		return "", err
 	}
 
-	sidecarPath, _, ok := localMusicSidecarFile(audioPath, localMusicLyricExts)
+	exts := localMusicLyricExts
+	if len(additionalExts) > 0 {
+		exts = append(append([]string(nil), additionalExts...), localMusicLyricExts...)
+	}
+	sidecarPath, _, ok := localMusicSidecarFile(audioPath, exts)
 	if !ok {
 		return "", errors.New("local lyric not found")
 	}
-	data, err := os.ReadFile(sidecarPath)
+	sidecar, err := os.Open(sidecarPath)
 	if err != nil {
 		return "", err
+	}
+	defer sidecar.Close()
+	const maxLyricBytes = 2 << 20
+	data, err := io.ReadAll(io.LimitReader(sidecar, maxLyricBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > maxLyricBytes {
+		return "", errors.New("local lyric is too large")
+	}
+	if len(additionalExts) > 0 {
+		return core.DecodeLyricText(data, "text/plain")
 	}
 	lyrics := strings.TrimSpace(string(data))
 	if lyrics == "" {

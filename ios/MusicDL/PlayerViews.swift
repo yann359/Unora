@@ -55,7 +55,9 @@ struct FullPlayer: View {
     @State private var page = 0
     @State private var draftPosition: Double = 0
     @State private var seeking = false
-    @State private var lyrics: [LyricLine] = []
+    @State private var lyrics = LyricTimeline()
+    @State private var lyricSongKey: String?
+    @State private var lyricMatchesTrack = false
     @State private var lyricError: String?
     @State private var lyricLoading = false
     @State private var lyricAttempt = 0
@@ -75,8 +77,18 @@ struct FullPlayer: View {
                                 .frame(width: artSize, height: artSize)
                                 .shadow(color: .black.opacity(scheme == .dark ? 0.20 : 0.11), radius: 12, y: 5)
                         } else if page == 1 {
-                            LyricsPane(lines: lyrics, position: audio.position, loading: lyricLoading, error: lyricError, retry: { lyricAttempt += 1 }) { audio.seek($0) }
-                                .frame(height: min(geometry.size.height * 0.43, 380))
+                            if let song, lyricSongKey == song.key {
+                                LyricsPane(timeline: lyrics, songKey: song.key, previewPosition: seeking ? draftPosition : nil,
+                                           sameTrack: lyricMatchesTrack, loading: lyricLoading,
+                                           error: lyricError, retry: { lyricAttempt += 1 })
+                                    .id(song.key)
+                                    .frame(height: min(geometry.size.height * 0.43, 380))
+                            } else if song != nil {
+                                ProgressView("正在读取歌词…").frame(height: min(geometry.size.height * 0.43, 380))
+                            } else {
+                                NativeEmptyState(symbol: "quote.bubble", title: "暂无歌词", detail: "播放歌曲后可查看歌词。")
+                                    .frame(height: min(geometry.size.height * 0.43, 380))
+                            }
                         } else {
                             QueuePane().frame(height: min(geometry.size.height * 0.43, 380))
                         }
@@ -130,17 +142,24 @@ struct FullPlayer: View {
                                 .accessibilityIdentifier("full-player-play-pause")
                             Button { audio.skip(1) } label: { Image(systemName: "forward.end.fill").font(.system(size: 26)).frame(width: 48, height: 60) }.accessibilityLabel("下一首")
                         }.buttonStyle(.plain).foregroundStyle(.primary)
-                        controls
-                        if !audio.message.isEmpty {
-                            Text(audio.message).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        if let error = audio.playerFacingError {
+                            Text(error).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
                     }.frame(maxWidth: 560).frame(maxWidth: .infinity)
-                        .padding(.horizontal, MusicDesign.gutter).padding(.top, 12).padding(.bottom, 20)
+                        .padding(.horizontal, MusicDesign.gutter).padding(.top, 12).padding(.bottom, 24)
                 }.scrollIndicators(.hidden)
             }
         }.onAppear { draftPosition = audio.position; rate = Double(audio.playbackRate) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                controls.padding(.top, 6).padding(.bottom, 8)
+                    .frame(maxWidth: .infinity)
+                    .background(MusicDesign.canvas(scheme))
+            }
             .onChange(of: audio.position) { _, value in if !seeking { draftPosition = value } }
-            .task(id: (song?.key ?? "") + ":\(lyricAttempt)") { await loadLyrics() }
+            .onChange(of: song?.key) { _, _ in seeking = false; draftPosition = 0 }
+            .task(id: "\(page == 1):\(song?.key ?? ""):\(lyricAttempt)") {
+                if page == 1 { await loadLyrics() }
+            }
             .accessibilityIdentifier("full-player")
     }
     private var sourceName: String {
@@ -178,18 +197,25 @@ struct FullPlayer: View {
             Button { withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { page = page == 2 ? 0 : 2 } } label: {
                 Image(systemName: "list.bullet").font(.title3).frame(width: 48, height: 46)
             }.foregroundStyle(page == 2 ? accent : .primary).accessibilityLabel("播放队列").accessibilityAddTraits(page == 2 ? .isSelected : [])
-        }.padding(.horizontal, 14).background(MusicDesign.surface, in: Capsule()).buttonStyle(.plain)
+        }.padding(.horizontal, 14).buttonStyle(.plain)
+            .modifier(PlayerToolbarMaterial())
     }
     private func loadLyrics() async {
-        lyrics = []; lyricError = nil
         guard let song else { return }
+        if lyricSongKey == song.key, !lyrics.lines.isEmpty { return }
+        lyrics = LyricTimeline(); lyricError = nil; lyricSongKey = song.key
         lyricLoading = true
         defer { if !Task.isCancelled { lyricLoading = false } }
         do {
-            let text = try await client.lyrics(for: song)
-            if !Task.isCancelled {
-                lyrics = LyricLine.parse(text)
-                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && lyrics.isEmpty {
+            let response = try await client.lyrics(for: song)
+            let title = song.name
+            let parsed = await Task.detached(priority: .userInitiated) {
+                LyricTimeline(LyricLine.parse(response.text, songTitle: title))
+            }.value
+            if !Task.isCancelled && audio.currentSong?.key == song.key {
+                lyrics = parsed
+                lyricMatchesTrack = response.sameTrack
+                if !response.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && lyrics.lines.isEmpty {
                     lyricError = "歌词内容暂时无法读取，请重试。"
                 }
             }
@@ -202,6 +228,16 @@ struct FullPlayer: View {
     static func time(_ seconds: Double) -> String {
         let value = seconds.isFinite ? max(0, Int(seconds)) : 0
         return String(format: "%d:%02d", value / 60, value % 60)
+    }
+}
+
+private struct PlayerToolbarMaterial: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.glassEffect(.regular, in: .capsule)
+        } else {
+            content.background(MusicDesign.surface, in: Capsule())
+        }
     }
 }
 
@@ -230,45 +266,6 @@ struct QueuePane: View {
                 }.onMove { audio.move(from: $0, to: $1) }.onDelete { audio.remove(at: $0) }
             }.listStyle(.plain).scrollContentBackground(.hidden).environment(\.editMode, .constant(.active))
         }.confirmationDialog("清空当前播放队列？", isPresented: $clear, titleVisibility: .visible) { Button("清空队列并停止播放", role: .destructive) { audio.stop() } }
-    }
-}
-
-struct LyricsPane: View {
-    let lines: [LyricLine]
-    let position: Double
-    let loading: Bool
-    let error: String?
-    let retry: () -> Void
-    let seek: (Double) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var active: Int? { lines.last(where: { ($0.time ?? .infinity) <= position })?.id }
-    var body: some View {
-        if loading { ProgressView("正在读取歌词…") }
-        else if let error {
-            VStack(spacing: 12) {
-                NativeEmptyState(symbol: "text.bubble", title: "歌词暂时不可用", detail: error)
-                Button("重试歌词", action: retry).buttonStyle(.bordered)
-            }
-        }
-        else if lines.isEmpty { NativeEmptyState(symbol: "quote.bubble", title: "暂无歌词", detail: "这首歌暂时没有可用歌词。") }
-        else {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        if lines.first?.time == nil { Text("全文歌词 · 无同步时间信息").font(.caption).foregroundStyle(.secondary) }
-                        ForEach(lines) { line in
-                            Button { if let time = line.time { seek(time) } } label: {
-                                Text(line.text).font(.title2.bold()).lineSpacing(6).multilineTextAlignment(.leading)
-                                    .foregroundStyle(line.time == nil || line.id == active ? Color.primary : Color.secondary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }.buttonStyle(.plain).disabled(line.time == nil).id(line.id)
-                        }
-                    }.padding(.vertical, 14)
-                }.scrollIndicators(.hidden).onChange(of: active) { _, value in
-                    if let value { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { proxy.scrollTo(value, anchor: .center) } }
-                }
-            }
-        }
     }
 }
 

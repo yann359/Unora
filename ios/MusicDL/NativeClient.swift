@@ -675,14 +675,23 @@ final class NativeClient: ObservableObject {
         let value = try await request("switch_source", params: ["song": try .encoded(song), "target": .string(target)])
         return try value.decoded(NativeSongPayload.self).song
     }
-    func lyrics(for song: Song) async throws -> String {
+    func lyrics(for song: Song) async throws -> (text: String, sameTrack: Bool) {
         if isOfflinePreview {
-            if ProcessInfo.processInfo.arguments.contains("--ui-lyrics-duplicates") {
-                return "[00:00.00]作[00:00.50]曲：周杰伦[00:01.00]\n[00:01.00]编曲：林迈可[00:02.00]\n[00:02.00]作曲: 周杰伦\n[00:03.00]编曲：林迈可\n[00:04.00][00:06.00]重复副歌"
+            if ProcessInfo.processInfo.arguments.contains("--ui-word-lyrics") {
+                if song.id == "preview-city" {
+                    return ("[00:00.00]换了一首歌\n[00:02.00]这是逐行歌词", true)
+                }
+                return ("[00:00.00]<00:00.00>你<00:03.00>好<00:07.00> Unora<00:14.00>\n[00:15.00]<00:15.00>长音<00:29.00>落下<00:42.00>\n[00:45.00]音乐，不设边界。", true)
             }
-            return "[00:00.00]界面演示歌词 · Unora\n[00:08.00]让忙碌慢一点\n[00:16.00]让声音陪着你\n[00:24.00]把此刻留给自己"
+            if ProcessInfo.processInfo.arguments.contains("--ui-lyrics-duplicates") {
+                return ("[00:00.00]作[00:00.50]曲：周杰伦[00:01.00]\n[00:01.00]编曲：林迈可[00:02.00]\n[00:02.00]作曲: 周杰伦\n[00:03.00]编曲：林迈可\n[00:04.00][00:06.00]重复副歌", true)
+            }
+            return ("[00:00.00]界面演示歌词 · Unora\n[00:08.00]让忙碌慢一点\n[00:16.00]让声音陪着你\n[00:24.00]把此刻留给自己", true)
         }
-        do { return try await request("lyric", params: ["song": try .encoded(song)])["text"].stringValue }
+        do {
+            let value = try await request("lyric", params: ["song": try .encoded(song)])
+            return (value["text"].stringValue, value["same_track"] == .bool(true))
+        }
         catch is CancellationError { throw CancellationError() }
         catch {
             #if DEBUG

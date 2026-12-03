@@ -31,16 +31,16 @@ func TestNativeLyricRetryRecoversEOFAndNeverCachesPartial(t *testing.T) {
 	song := &model.Song{ID: "eof", Source: "qq", Name: "Song", Artist: "Singer", Album: "Album", Duration: 200}
 	dir := t.TempDir()
 	text, err := resilientNativeLyrics(song, dir)
-	if err != nil || text != "[00:01]完整歌词" || calls != 3 {
-		t.Fatalf("text=%q err=%v calls=%d", text, err, calls)
+	if err != nil || !text.SameTrack || text.Text != "[00:01]完整歌词" || calls != 3 {
+		t.Fatalf("text=%q err=%v calls=%d", text.Text, err, calls)
 	}
 	text, err = resilientNativeLyrics(song, dir)
-	if err != nil || calls != 3 || text != "[00:01]完整歌词" {
+	if err != nil || calls != 3 || text.Text != "[00:01]完整歌词" {
 		t.Fatal("matching cache not used first")
 	}
 	changed := *song
 	changed.Name = "Song (Live)"
-	if readNativeLyricCache(dir, nativeLyricIdentity(&changed)) != "" {
+	if readNativeLyricCache(dir, nativeLyricIdentity(&changed)).Text != "" {
 		t.Fatal("cache crossed track versions")
 	}
 }
@@ -63,7 +63,7 @@ func TestNativeLyricFailureClassificationAndSanitizedUI(t *testing.T) {
 			return func(*model.Song) (string, error) { calls++; return "", tc.err }
 		}
 		text, err := resilientNativeLyrics(&model.Song{ID: "none", Source: "qq"}, t.TempDir())
-		if text != "" || calls != tc.attempts || (err == nil) != tc.absent {
+		if text.Text != "" || calls != tc.attempts || (err == nil) != tc.absent {
 			t.Fatalf("calls=%d err=%v", calls, err)
 		}
 		if err != nil && (strings.Contains(err.Error(), "https://") || strings.Contains(err.Error(), "EOF")) {
@@ -109,6 +109,9 @@ func TestNativeLyricFallbackUsesOnlyVerifiedMatch(t *testing.T) {
 	}
 	nativeLyricProvider = func(string) func(*model.Song) (string, error) {
 		return func(candidate *model.Song) (string, error) {
+			if candidate.ID == song.ID {
+				return "", nil
+			}
 			if candidate.ID != "correct" {
 				t.Error("wrong version requested")
 			}
@@ -120,20 +123,27 @@ func TestNativeLyricFallbackUsesOnlyVerifiedMatch(t *testing.T) {
 	if got := fallbackNativeLyrics(ctx, song); got != "[00:01]correct lyrics" {
 		t.Fatalf("fallback=%q", got)
 	}
+	dir := t.TempDir()
+	for i := 0; i < 2; i++ {
+		doc, err := resilientNativeLyrics(song, dir)
+		if err != nil || doc.SameTrack || doc.Text != "[00:01]correct lyrics" {
+			t.Fatalf("cross-provider lyric must stay approximate, including after cache: %+v, %v", doc, err)
+		}
+	}
 }
 
 func TestNativeLyricCacheRejectsExpiredAndMismatchedFiles(t *testing.T) {
 	dir := t.TempDir()
 	key := nativeLyricIdentity(&model.Song{Source: "qq", ID: "one"})
-	writeNativeLyricCache(dir, key, "[00:01]real")
-	if readNativeLyricCache(dir, key) == "" {
+	writeNativeLyricCache(dir, key, nativeLyricDocument{"[00:01]real", true})
+	if readNativeLyricCache(dir, key).Text == "" {
 		t.Fatal("valid cache missing")
 	}
 	file := filepath.Join(dir, key+".json")
 	if err := os.WriteFile(file, []byte(`{"Identity":"wrong","Text":"bad","Saved":"2020-01-01T00:00:00Z"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if readNativeLyricCache(dir, key) != "" {
+	if readNativeLyricCache(dir, key).Text != "" {
 		t.Fatal("stale/mismatched cache accepted")
 	}
 }
