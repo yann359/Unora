@@ -115,16 +115,13 @@ struct LyricLine: Identifiable, Equatable {
             return [LyricLine(time: firstStart, text: text, end: segments.last?.end, segments: valid(segments))]
         }
         let markers = square.matches(body)
-        if markers.count > 1 || (starts.count > 1 && markers.count == 1 && NSMaxRange(markers[0].range) == (body as NSString).length) {
-            let initial = starts.last
-            let segments = absoluteSegments(body, markers, initial: initial)
-            return [LyricLine(time: starts.first, text: text, end: segments.last?.end, segments: valid(segments))]
-        }
-        if let boundary = markers.first, NSMaxRange(boundary.range) < (body as NSString).length, starts.count == 1 {
-            // A boundary inside the line separates two sung segments. A solitary closing tag
-            // also occurs in the library's line-only conversion and carries no word timing.
-            let segments = absoluteSegments(body, markers, initial: starts.first)
-            return [LyricLine(time: starts.first, text: text, segments: valid(segments))]
+        if !markers.isEmpty, let start = starts.first {
+            let segments = absoluteSegments(body, markers, initial: starts.last)
+            // Plain LRC and translated lines can acquire an extra start/end
+            // during the provider's conversion. Internal text boundaries
+            // distinguish square-bracket word timing from these line intervals.
+            let timed = segments.filter { $0.start != nil && $0.text.contains { !$0.isWhitespace } }.count > 1
+            return [LyricLine(time: start, text: text, end: segments.last?.end, segments: timed ? valid(segments) : [])]
         }
         if starts.isEmpty { return [LyricLine(time: nil, text: text)] }
         return starts.map { LyricLine(time: $0, text: text) }

@@ -76,6 +76,9 @@ final class LyricsTests: XCTestCase {
         XCTAssertEqual(lines.dropFirst(2).map(\.text), ["副歌", "副歌"])
         XCTAssertEqual(lines[0].segments[0].progress(at: 1.5), 1)
         XCTAssertEqual(lines[0].segments[1].progress(at: 1.5), 0)
+        let translated = LyricLine.parse("[00:00.90][00:01.00]已翻译的一整行[00:02.75]")
+        XCTAssertEqual(translated.map(\.time), [0.9])
+        XCTAssertFalse(translated.first?.isWordTimed ?? true)
     }
 
     func testEnhancedLRCUsesNativeWordSpacingAndFollowsSeeksInBothDirections() throws {
