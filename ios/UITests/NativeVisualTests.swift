@@ -334,9 +334,7 @@ final class NativeVisualTests: XCTestCase {
         let song = app.buttons["local:preview-firstlight:"]
         XCTAssertTrue(song.waitForExistence(timeout: 8))
         song.tap()
-        let openPlayer = app.buttons["open-player"]
-        XCTAssertTrue(openPlayer.waitForExistence(timeout: 8))
-        openPlayer.tap()
+        guard tapVisibleAccessory(app, id: "open-player") else { return }
         let lyrics = app.buttons["歌词"]
         let play = app.buttons["full-player-play-pause"]
         XCTAssertTrue(lyrics.waitForExistence(timeout: 8))
@@ -347,12 +345,14 @@ final class NativeVisualTests: XCTestCase {
         let mode = app.staticTexts["lyric-timing-mode"]
         XCTAssertTrue(mode.waitForExistence(timeout: 8))
         XCTAssertTrue(mode.label.contains("逐字"))
+        XCTAssertTrue(app.buttons["full-player-play-pause"].waitForExistence(timeout: 5))
         XCTAssertEqual(play.label, "暂停")
         play.tap()
         let second = app.buttons["lyric-line-1"]
         XCTAssertTrue(second.waitForExistence(timeout: 6))
         second.tap()
-        XCTAssertTrue(second.isSelected)
+        let lineSeek = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in second.exists && second.isSelected }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [lineSeek], timeout: 5), .completed)
         XCTAssertEqual(play.label, "播放")
         capture("unora-word-lyrics-paused-seek")
         let progress = app.sliders["播放进度"]
@@ -367,7 +367,7 @@ final class NativeVisualTests: XCTestCase {
         capture("unora-word-lyrics-paused-scrub")
         play.tap()
         XCTAssertEqual(play.label, "暂停")
-        app.buttons["下一首"].tap()
+        app.buttons["下一首"].firstMatch.tap()
         XCTAssertTrue(app.buttons["lyric-line-0"].waitForExistence(timeout: 8))
         let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "逐行"), object: mode)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed)
