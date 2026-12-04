@@ -33,6 +33,8 @@
 
 ### 当前验收
 
+- 2026-12-05 已发布 Build 111。公开 IPA 已完整匿名下载，SHA-256 与构建附件一致。发布标签指向构建所用的源码提交。[下载 Unora.ipa](https://github.com/yann359/Unora/releases/download/build-111/Unora.ipa) · [Release 与对应源码](https://github.com/yann359/Unora/releases/tag/build-111)
+
 - Build 111 对应 `724bbff7ca03466f1c5e57d57f4441933f08b649`。iPhoneOS arm64，最低 iOS 18，未签名供个人重签，大小 14,129,503 字节。SHA-256 为 `ad43e82a04bcab7c02ec3f173d22db5c18ab76676a3732b8fd1215604e63d3e9`。核对 377 个归档文件、Mach-O 平台及签名、启动图标、后台音频声明和 Siri 快捷指令元数据，REA 包证据 `ev_3a2b949e7ebed095b735a866599b608699a92a222551c263210335931df5dd8b`。[构建流程](https://github.com/yann359/Unora/actions/runs/47339491149) · [IPA 与对应源码](https://github.com/yann359/Unora/actions/runs/47339491149/artifacts/15843968879)
 - Build 110 的 110 项原生单元测试通过。界面回归发现全屏容器的辅助功能标识覆盖了子控件标识，另有清空搜索后的状态断言超时。Build 111 移除容器标识、扩大迷你栏的展开触控区，并重跑回归。[Build 110 测试报告](https://github.com/yann359/Unora/actions/runs/47334417444/artifacts/15843765581)
 - Windows 的 Go 全量回归、Go vet、12 项 JavaScript 测试及 7 项 IPA 校验器测试通过。macOS 的 Xcode 26.6 / iPhoneOS SDK 26.5 构建通过，编译图标与主稿轮廓重合度 99.82%。Build 111 在 iPhone 17 Pro Max 模拟器上通过 110 项单元与 17 项界面测试，0 失败，2 项灵动岛测试因模拟器无法访问系统目标而跳过。通过的界面用例包括深浅色播放器、搜索清空、歌词点按、暂停拖动、恢复和切歌。[测试报告](https://github.com/yann359/Unora/actions/runs/47339491149/artifacts/15847616053)
