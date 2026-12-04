@@ -11,7 +11,10 @@ struct MusicDLApp: App {
                 .environmentObject(appearance)
                 .environment(\.musicAccent, appearance.theme.color)
                 .tint(appearance.theme.color)
-                .task { await model.start() }
+                .task {
+                    ShortcutPlayback.engine = model.audio
+                    await model.start()
+                }
                 .onOpenURL { url in Task { await model.accounts.handleAppleCallback(url) } }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                     if let url = activity.webpageURL { Task { await model.accounts.handleAppleCallback(url) } }
