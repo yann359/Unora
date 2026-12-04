@@ -65,7 +65,7 @@ func NativePlaybackAsset(raw string, fallback bool) (output string, err error) {
 		return "", errors.New("此来源已移除，歌曲记录仍保留；可在现有来源中重新搜索或播放本地文件")
 	}
 	if fallback && !isLocalMusicSource(song.Source) {
-		song, _, err = findBestSwitchSong(song.Name, song.Artist, song.Source, "", song.Duration)
+		song, _, err = findBestSwitchSong(*song, "")
 		if err != nil {
 			return "", err
 		}
@@ -110,4 +110,9 @@ func NativePlaybackAsset(raw string, fallback bool) (output string, err error) {
 	return string(result), err
 }
 
-var nativePreparePlaybackSource = core.PreparePlaybackSource
+// The iOS cache accepts direct, clear audio only. Protected formats remain in
+// their official player. Resolving a source never allocates an entire track in Go.
+var nativePreparePlaybackSource = func(song *model.Song) (string, string, error) {
+	link, err := core.NativeStreamURL(song)
+	return link, "", err
+}

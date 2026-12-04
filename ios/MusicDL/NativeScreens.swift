@@ -274,6 +274,9 @@ struct SongActions: View {
             }
             Button("下载原音质", systemImage: "arrow.down.circle") { model.perform { try await client.enqueueDownload([song]); model.notify("已加入下载任务") } }.disabled(!song.sourceAvailable)
             Button("尝试其他音源", systemImage: "arrow.triangle.2.circlepath") { showSourceSwitch = true }
+            if let url = song.officialPlaybackURL {
+                Link(destination: url) { Label("在原平台播放", systemImage: "arrow.up.right.square") }
+            }
             if let albumID = song.albumID, !albumID.isEmpty { Button("查看专辑", systemImage: "square.stack") { showAlbum = true } }
             if !song.album.isEmpty { Text("专辑：\(song.album)") }
             if let collectionID {

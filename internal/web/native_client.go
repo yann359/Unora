@@ -201,7 +201,7 @@ func NativeClientRequest(raw string) (output string, err error) {
 		song, err = decodeNativeSong(string(request.Params["song"]))
 		if err == nil {
 			var selected *model.Song
-			selected, _, err = findBestSwitchSong(song.Name, song.Artist, song.Source, nativeString(request.Params, "target"), song.Duration)
+			selected, _, err = findBestSwitchSong(*song, nativeString(request.Params, "target"))
 			if err == nil && selected != nil {
 				data = nativeSongs([]model.Song{*selected})[0]
 			}

@@ -47,6 +47,8 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     private var order = "list"
     private var sequence: [Int] = []
     private var itemIndices: [ObjectIdentifier: Int] = [:]
+    var activeSource: String? { player.currentItem.flatMap { itemSources[ObjectIdentifier($0)] } }
+    var isPlayingPreview: Bool { activeSource == "apple" || activeSource == "spotify" }
     private var itemSources: [ObjectIdentifier: String] = [:]
     private var failedFallbacks = Set<String>()
     private var revision = 0
@@ -80,10 +82,13 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     private var preparationTaskGeneration = 0
     var hasPreparationBackgroundTask: Bool { preparationTask != .invalid }
     private var artwork: MPMediaItemArtwork?
+    @Published private var playerArtwork: PlayerArtwork?
     private var artworkKey = ""
     private var artworkTask: Task<Void, Never>?
     private var pendingSeek: (item: AVPlayerItem, seconds: Double)?
     private var seekRevision = 0
+
+    var currentArtwork: PlayerArtwork? { artworkKey == currentSong?.key ? playerArtwork : nil }
 
     init(files: AudioFiles = AudioFiles()) {
         self.files = files
@@ -308,7 +313,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
             activationEvidence = "最近的音频停用调用失败"
         }
         nowPlayingSession?.nowPlayingInfoCenter.nowPlayingInfo = nil
-        artworkTask?.cancel(); artwork = nil; artworkKey = ""
+        artworkTask?.cancel(); artwork = nil; playerArtwork = nil; artworkKey = ""
         let token = revision
         Task { await files.prune(keeping: [], generation: token) }
         publish()
@@ -601,19 +606,17 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
 
     private func loadArtwork() {
         guard let song = currentSong, artworkKey != song.key else { return }
-        artworkKey = song.key; artwork = nil; artworkTask?.cancel()
+        artworkKey = song.key; artwork = nil; playerArtwork = nil; artworkTask?.cancel()
         guard let url = CoverArt.imageURL(song.cover) else { return }
         let key = song.key
         artworkTask = Task { [weak self] in
-            guard let self else { return }
             // Artwork is optional; it never participates in audio preparation.
-            if let (data, response) = try? await URLSession.shared.data(from: url),
-               (response as? HTTPURLResponse)?.statusCode == 200,
-               data.count <= 12 * 1024 * 1024, let image = UIImage(data: data),
-               !Task.isCancelled, self.currentSong?.key == key {
-                self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                self.publish()
-            }
+            guard let result = try? await PlayerArtwork.load(from: url),
+                  !Task.isCancelled, let self, self.currentSong?.key == key else { return }
+            let image = result.image
+            self.playerArtwork = result
+            self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            self.publish()
         }
     }
 

@@ -26,6 +26,7 @@ struct LyricLine: Identifiable, Equatable {
     var end: Double? = nil
     var segments: [LyricSegment] = []
     var credit = false
+    var annotations: [String] = []
 
     var isWordTimed: Bool { segments.contains { $0.start != nil } && !credit }
 
@@ -58,11 +59,29 @@ struct LyricLine: Identifiable, Equatable {
             let lhs = a.element.time ?? -.infinity, rhs = b.element.time ?? -.infinity
             return lhs == rhs ? a.offset < b.offset : lhs < rhs
         }
-        return ordered.enumerated().map { index, item in
+        var result: [LyricLine] = []
+        var previousStart: Double?
+        var sameStart: [String: Int] = [:]
+        for item in ordered {
             var line = item.element
-            line.id = index
-            return line
+            if line.time != previousStart {
+                previousStart = line.time
+                sameStart.removeAll(keepingCapacity: true)
+            }
+            if line.time != nil && !line.credit {
+                if let index = sameStart[line.text] {
+                    if line.isWordTimed && !result[index].isWordTimed {
+                        line.id = index
+                        result[index] = line
+                    }
+                    continue
+                }
+                sameStart[line.text] = result.count
+            }
+            line.id = result.count
+            result.append(line)
         }
+        return result
     }
 
     private static let square = LyricPattern(#"\[(\d{1,5}:\d{1,2}(?:\.\d{1,6})?)\]"#)
@@ -83,7 +102,10 @@ struct LyricLine: Identifiable, Equatable {
         return rows.flatMap { row -> [LyricLine] in
             if row.hasPrefix("{"), row.hasSuffix("}"),
                let object = try? JSONSerialization.jsonObject(with: Data(row.utf8)) as? [String: Any],
-               object["t"] is NSNumber, object["c"] is [Any] { return [] }
+               object["t"] is NSNumber, let pieces = object["c"] as? [[String: Any]] {
+                let info = pieces.compactMap { $0["tx"] as? String }.joined()
+                return normalizedCredit(info).map { [LyricLine(time: nil, text: $0.text, credit: true)] } ?? []
+            }
             if let match = header.matches(row).first {
                 guard match[1].lowercased() == "ti", !match[2].isEmpty else { return [] }
                 return [LyricLine(time: nil, text: match[2], credit: true)]
@@ -203,7 +225,7 @@ struct LyricLine: Identifiable, Equatable {
     private static func normalizedCredit(_ text: String) -> (key: String, text: String)? {
         let parts = text.split(maxSplits: 1, whereSeparator: { $0 == ":" || $0 == "：" })
         guard parts.count == 2 else { return nil }
-        let aliases = ["词": "作词", "詞": "作词", "作詞": "作词", "填词": "作词", "填詞": "作词", "曲": "作曲", "編曲": "编曲"]
+        let aliases = ["词": "作词", "詞": "作词", "作詞": "作词", "填词": "作词", "填詞": "作词", "曲": "作曲", "編曲": "编曲", "製作人": "制作人", "producer": "制作人", "produced by": "制作人"]
         let role = parts[0].trimmingCharacters(in: .whitespaces).lowercased()
         let canonical = aliases[role] ?? role
         guard ["作词", "作曲", "编曲", "词曲", "制作人", "製作人", "composer", "arranger", "lyricist", "lyrics by", "composed by", "arranged by"].contains(canonical) else { return nil }
@@ -257,11 +279,19 @@ struct LyricTimeline {
     }
 
     let lines: [LyricLine]
+    let sungLines: [LyricLine]
+    let details: [String]
     let cues: [Cue]
-    var hasWordTimings: Bool { lines.contains(where: \.isWordTimed) }
+    let hasWordTimings: Bool
+    private let lineEnds: [Int: Double]
+    private let latestEnds: [Double]
 
     init(_ lines: [LyricLine] = []) {
         self.lines = lines
+        self.sungLines = lines.filter { !$0.credit }
+        var seen = Set<String>()
+        self.details = lines.filter(\.credit).map(\.text).filter { seen.insert($0).inserted }
+        self.hasWordTimings = sungLines.contains(where: \.isWordTimed)
         var cues: [Cue] = []
         for line in lines where !line.credit {
             guard let start = line.time else { continue }
@@ -270,6 +300,19 @@ struct LyricTimeline {
             } else { cues.append(Cue(start: start, lines: [line.id])) }
         }
         self.cues = cues
+        var ends: [Int: Double] = [:]
+        for line in sungLines { ends[line.id] = line.end }
+        var latest = -Double.infinity
+        self.latestEnds = cues.enumerated().map { index, cue in
+            let next = index + 1 < cues.count ? cues[index + 1].start : Double.infinity
+            for id in cue.lines {
+                let end = ends[id] ?? next
+                latest = max(latest, end)
+                ends[id] = end
+            }
+            return latest
+        }
+        self.lineEnds = ends
     }
 
     func current(at position: Double) -> Cue? {
@@ -278,8 +321,16 @@ struct LyricTimeline {
             let mid = (low + high) / 2
             if cues[mid].start <= position { low = mid + 1 } else { high = mid }
         }
-        guard low > 0 else { return nil }
-        return cues[low - 1]
+        var active: [Int] = []
+        var start = 0.0
+        while low > 0, latestEnds[low - 1] > position {
+            let cue = cues[low - 1]
+            let ids = cue.lines.filter { (lineEnds[$0] ?? .infinity) > position }
+            if active.isEmpty && !ids.isEmpty { start = cue.start }
+            active.append(contentsOf: ids)
+            low -= 1
+        }
+        return active.isEmpty ? nil : Cue(start: start, lines: active)
     }
 
     func segment(at position: Double, in line: LyricLine) -> Int? {

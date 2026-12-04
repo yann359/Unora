@@ -455,6 +455,17 @@ final class NativeClient: ObservableObject {
         let online = sources.filter { $0.search && !$0.id.isEmpty && seen.insert($0.id).inserted }
         return online + [NativeSource(id: "local", name: "本地音乐", album: false)]
     }
+    struct SearchHealth {
+        let checked: Date
+        let message: String
+    }
+    @Published private(set) var sourceSearchHealth: [String: SearchHealth] = [:]
+
+    func checkSearchHealth(_ source: String) async {
+        guard !isOfflinePreview else { return }
+        do { _ = try await cachedSearch(query: "Love", type: "song", source: source, refresh: true) }
+        catch { /* cachedSearch records the actual outcome. */ }
+    }
     private struct SearchCacheEntry {
         let saved: Date
         let value: NativeSearchResult
@@ -463,6 +474,19 @@ final class NativeClient: ObservableObject {
 
     func search(query: String, type: String = "song", sources: [String]) async throws -> NativeSearchResult {
         if isOfflinePreview { return NativeSearchResult(songs: type == "song" ? previewSongs : [], playlists: type == "song" ? [] : collections) }
+        if usesNativeTransport, sources == ["apple"], type == "song", MusicAccounts.shared.summary("apple").connection == .connected,
+           !query.hasPrefix("http://"), !query.hasPrefix("https://"), !query.hasPrefix("spotify:") {
+            let value = try await MusicAccounts.shared.catalogSongs(query: query, offset: 0)
+            let songs = value["data"].arrayValue.compactMap { row -> Song? in
+                let id = row["id"].stringValue, info = row["attributes"]
+                guard !id.isEmpty, !info["name"].stringValue.isEmpty else { return nil }
+                let artwork = info["artwork"]["url"].stringValue.replacingOccurrences(of: "{w}", with: "600").replacingOccurrences(of: "{h}", with: "600")
+                return Song(id: id, source: "apple", name: info["name"].stringValue, artist: info["artistName"].stringValue,
+                            album: info["albumName"].stringValue, cover: artwork, duration: Int(info["durationInMillis"].numberValue / 1000),
+                            extra: "", link: info["url"].stringValue)
+            }
+            return NativeSearchResult(songs: songs)
+        }
         let data = try await request("search", params: ["q": .string(query), "type": .string(type), "sources": .array(sources.map(JSONValue.string))])
         var value = try results(data)
         let collectionKind = data["kind"].stringValue.isEmpty ? (type == "album" ? "album" : "playlist") : data["kind"].stringValue
@@ -472,13 +496,28 @@ final class NativeClient: ObservableObject {
     private func cachedSearch(query: String, type: String, source: String, refresh: Bool) async throws -> NativeSearchResult {
         let key = type + "\n" + source + "\n" + query
         // Local library mutations and private Spotify data must always be read live.
-        let cacheable = source != "local" && source != "spotify"
+        let cacheable = !["local", "spotify", "apple"].contains(source)
         if cacheable, !refresh, let entry = searchCache[key], Date().timeIntervalSince(entry.saved) < 120 {
             var value = entry.value; value.cachedSources = 1; return value
         }
         let epoch = discoveryGeneration
-        let value = try await search(query: query, type: type, sources: [source])
-        try Task.checkCancellation()
+        let value: NativeSearchResult
+        let started = Date()
+        do {
+            value = try await search(query: query, type: type, sources: [source])
+            try Task.checkCancellation()
+            if type == "song", source != "local", epoch == discoveryGeneration,
+               started >= (sourceSearchHealth[source]?.checked ?? .distantPast) {
+                let message = value.songs.isEmpty ? "接口已响应，本次查询未返回歌曲" : "搜索已返回歌曲"
+                sourceSearchHealth[source] = SearchHealth(checked: started, message: message)
+            }
+        } catch {
+            if type == "song", source != "local", !Task.isCancelled, epoch == discoveryGeneration,
+               started >= (sourceSearchHealth[source]?.checked ?? .distantPast) {
+                sourceSearchHealth[source] = SearchHealth(checked: started, message: Self.searchFailure(error))
+            }
+            throw error
+        }
         if cacheable && epoch == discoveryGeneration && ((try? JSONEncoder().encode(value).count) ?? Int.max) <= 128 * 1024 && value.errors.isEmpty && (!value.songs.isEmpty || !value.playlists.isEmpty) {
             searchCache = searchCache.filter { Date().timeIntervalSince($0.value.saved) < 120 }
             if searchCache.count >= 48, let oldest = searchCache.min(by: { $0.value.saved < $1.value.saved })?.key { searchCache.removeValue(forKey: oldest) }
@@ -653,6 +692,7 @@ final class NativeClient: ObservableObject {
     }
     private func invalidateDiscovery() {
         searchCache.removeAll()
+        sourceSearchHealth.removeAll()
         detailStore.invalidate()
         discoveryGeneration += 1
         discoveryCache = [:]; discoveryValues = [:]

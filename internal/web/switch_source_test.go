@@ -106,7 +106,7 @@ func TestFindBestSwitchSongReturnsBeforeSlowSourcesOnHighConfidenceMatch(t *test
 	}
 
 	start := time.Now()
-	got, score, err := findBestSwitchSong("Track", "Artist", "netease", "", 180)
+	got, score, err := findBestSwitchSong(model.Song{Name: "Track", Artist: "Artist", Source: "netease", Duration: 180}, "")
 	if err != nil {
 		t.Fatalf("findBestSwitchSong returned error: %v", err)
 	}

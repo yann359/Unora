@@ -1123,7 +1123,7 @@ func RegisterMusicRoutes(api, configAPI *gin.RouterGroup) {
 			return
 		}
 
-		selected, selectedScore, err := findBestSwitchSong(name, artist, current, target, origDuration)
+		selected, selectedScore, err := findBestSwitchSong(model.Song{Name: name, Artist: artist, Source: current, Duration: origDuration}, target)
 		if err != nil {
 			c.JSON(404, gin.H{"error": err.Error()})
 			return
@@ -1758,7 +1758,10 @@ var (
 	switchSearchFuncProvider = func(source string) func(string) ([]model.Song, error) {
 		return core.GetSearchFunc(source)
 	}
-	switchValidatePlayable   = core.ValidatePlayable
+	switchValidatePlayable = func(song *model.Song) bool {
+		ok, err := probeSwitchAudio(song)
+		return err == nil && ok
+	}
 	switchAllSourceNames     = core.GetAllSourceNames
 	switchDefaultSourceNames = core.GetDefaultSourceNames
 )
@@ -1771,10 +1774,11 @@ const (
 	switchParallelValidationParallel = 6
 )
 
-func findBestSwitchSong(name string, artist string, current string, target string, origDuration int) (*model.Song, float64, error) {
-	name = strings.TrimSpace(name)
-	artist = strings.TrimSpace(artist)
-	current = strings.TrimSpace(current)
+func findBestSwitchSong(original model.Song, target string) (*model.Song, float64, error) {
+	name := strings.TrimSpace(original.Name)
+	artist := strings.TrimSpace(original.Artist)
+	current := strings.TrimSpace(original.Source)
+	origDuration := original.Duration
 	target = strings.TrimSpace(target)
 
 	if name == "" {
@@ -1799,7 +1803,7 @@ func findBestSwitchSong(name string, artist string, current string, target strin
 		wg.Add(1)
 		go func(s string, f func(string) ([]model.Song, error)) {
 			defer wg.Done()
-			sourceCandidates := searchSwitchSourceCandidates(s, f, keyword, name, artist, origDuration)
+			sourceCandidates := searchSwitchSourceCandidates(s, f, keyword, original)
 			if len(sourceCandidates) == 0 {
 				return
 			}
@@ -1852,7 +1856,7 @@ func switchCandidateSources(current string, target string) []string {
 	sources := make([]string, 0)
 	add := func(source string) {
 		source = strings.TrimSpace(source)
-		if source == "spotify" {
+		if source == "spotify" || source == "apple" {
 			return
 		}
 		if seen[source] || !isSwitchSourceAllowed(source, current) || switchSearchFuncProvider(source) == nil {
@@ -1884,7 +1888,8 @@ func isSwitchSourceAllowed(source string, current string) bool {
 	return true
 }
 
-func searchSwitchSourceCandidates(source string, fn func(string) ([]model.Song, error), keyword string, name string, artist string, origDuration int) []switchCandidate {
+func searchSwitchSourceCandidates(source string, fn func(string) ([]model.Song, error), keyword string, original model.Song) []switchCandidate {
+	name, artist := original.Name, original.Artist
 	callSearch := func(query string) ([]model.Song, error) {
 		return boundedSourceCall(source, "switch-auto-search", query, switchSourceSearchTimeout, func() ([]model.Song, error) {
 			if fn == nil {
@@ -1911,19 +1916,14 @@ func searchSwitchSourceCandidates(source string, fn func(string) ([]model.Song, 
 	for i := 0; i < limit; i++ {
 		cand := res[i]
 		cand.Source = source
-		score, matches := nativeSwitchMatch(&model.Song{Name: name, Artist: artist, Duration: origDuration}, &cand)
-		if !matches {
+		score, matches := nativeSwitchMatch(&original, &cand)
+		if !matches || !sameAutomaticRecording(original, cand) {
 			continue
 		}
-
-		durDiff := 0
-		if origDuration > 0 && cand.Duration > 0 {
-			durDiff = core.IntAbs(origDuration - cand.Duration)
-			if !core.IsDurationClose(origDuration, cand.Duration) {
-				continue
-			}
+		if cand.IsVIP && core.CM.Get(source) == "" {
+			continue
 		}
-
+		durDiff := core.IntAbs(original.Duration - cand.Duration)
 		candidates = append(candidates, switchCandidate{song: cand, score: score, durDiff: durDiff})
 	}
 

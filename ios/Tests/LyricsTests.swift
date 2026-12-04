@@ -133,4 +133,22 @@ final class LyricsTests: XCTestCase {
         XCTAssertFalse(LyricLine.parse("[00:02.00]<00:04.00>甲<00:03.00>乙").first?.isWordTimed ?? true)
         XCTAssertTrue(LyricLine.parse("<!DOCTYPE tt><tt><body><p>wrong</p></body></tt>").isEmpty)
     }
+
+    func testAMLLUsesAbsoluteSongTimeWithSeparateBackgroundVoiceAndTranslation() throws {
+        let lyrics = """
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:amll="http://www.example.com/ns/amll"
+        xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+        <p begin="10.0" end="14.0"><span begin="10.3" end="12.0">Hello</span>
+        <span ttm:role="x-translation">你好</span>
+        <span ttm:role="x-bg" begin="11.0" end="13.0"><span begin="11.0" end="13.0">Ah</span></span></p>
+        </div></body></tt>
+        """
+        let lines = LyricLine.parse(lyrics)
+        XCTAssertEqual(lines.map(\.text), ["Hello", "Ah"])
+        let lead = try XCTUnwrap(lines.first)
+        XCTAssertEqual(lead.segments.compactMap(\.start), [10.3])
+        XCTAssertEqual(lead.annotations, ["你好"])
+        XCTAssertEqual(LyricTimeline(lines).current(at: 11.5)?.lines, [1, 0])
+        XCTAssertNil(LyricTimeline(lines).current(at: 14.1))
+    }
 }

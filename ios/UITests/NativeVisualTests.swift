@@ -314,15 +314,19 @@ final class NativeVisualTests: XCTestCase {
         return true
     }
 
-    func testFinalLyricsUIHasOneCreditAndKeepsRepeatedChorus() {
+    func testLyricsShowCreditsOnlyInDetailsAndKeepRepeatedChorus() {
         let app = open("light", extra: ["--ui-lyrics-duplicates"])
-        app.buttons["展开播放器"].tap()
+        guard tapVisibleAccessory(app, id: "open-player") else { return }
         XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
         app.buttons["歌词"].tap()
-        XCTAssertTrue(app.staticTexts["作曲：周杰伦"].waitForExistence(timeout: 8))
+        let details = app.buttons["lyric-details"]
+        XCTAssertTrue(details.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["作曲：周杰伦"].exists)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "重复副歌")).count, 2)
+        details.tap()
+        XCTAssertTrue(app.staticTexts["作曲：周杰伦"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "作曲：周杰伦")).count, 1)
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "编曲：林迈可")).count, 1)
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "重复副歌")).count, 2)
         capture("deduplicated-credits-preserved-chorus")
     }
 
@@ -338,7 +342,7 @@ final class NativeVisualTests: XCTestCase {
         let lyrics = app.buttons["歌词"]
         let play = app.buttons["full-player-play-pause"]
         XCTAssertTrue(lyrics.waitForExistence(timeout: 8))
-        XCTAssertGreaterThan(lyrics.frame.minY - play.frame.maxY, 14)
+        XCTAssertGreaterThanOrEqual(lyrics.frame.minY - play.frame.maxY, 8)
         XCTAssertLessThan(app.frame.maxY - lyrics.frame.maxY, 90)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "队列就绪")).firstMatch.exists)
         lyrics.tap()

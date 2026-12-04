@@ -17,6 +17,23 @@ struct Song: Codable, Equatable {
         case albumID = "album_id", isVIP = "is_vip"
     }
     var key: String { source + ":" + id + ":" + extra }
+    var officialPlaybackURL: URL? {
+        let host: String
+        switch source {
+        case "apple": host = "music.apple.com"
+        case "spotify": host = "open.spotify.com"
+        default: return nil
+        }
+        if let link, let url = URL(string: link), url.scheme == "https", url.host?.lowercased() == host,
+           url.user == nil, url.password == nil, url.port == nil { return url }
+        if source == "spotify", id.count == 22, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) {
+            return URL(string: "https://open.spotify.com/track/" + id)
+        }
+        if source == "apple", !id.isEmpty, id.allSatisfy({ $0.isASCII && $0.isNumber }) {
+            return URL(string: "https://music.apple.com/song/" + id)
+        }
+        return nil
+    }
     var sourceAvailable: Bool { ["netease", "apple", "qq", "soda", "kugou", "spotify", "kuwo", "migu", "fivesing", "jamendo", "joox", "qianqian", "bilibili", "local", "local-file"].contains(source) }
 }
 
@@ -58,11 +75,11 @@ enum GoBridge {
     }
 
     static func resolve(_ song: Song, fallback: Bool) async throws -> AssetDescriptor {
-        if song.source == "spotify" { try await MusicAccounts.shared.prepareSpotifySession() }
+        if !fallback && song.source == "spotify" { try await MusicAccounts.shared.prepareSpotifySession() }
         let encoded = String(decoding: try JSONEncoder().encode(song), as: UTF8.self)
         do { return try await resolveRequest(encoded, fallback: fallback) }
         catch {
-            guard song.source == "spotify", error.localizedDescription.contains("Spotify API HTTP 401") else { throw error }
+            guard !fallback, song.source == "spotify", error.localizedDescription.contains("Spotify API HTTP 401") else { throw error }
             try await MusicAccounts.shared.prepareSpotifySession(force: true)
             do { return try await resolveRequest(encoded, fallback: fallback) }
             catch {
@@ -143,6 +160,14 @@ actor AudioFiles {
         // Decoded source files are ours; local library files must never be deleted.
         defer { if !descriptor.temporary.isEmpty { try? FileManager.default.removeItem(atPath: descriptor.temporary) } }
         try Task.checkCancellation()
+        if ["apple", "spotify"].contains(descriptor.source) {
+            guard descriptor.url.scheme == "https", descriptor.url.host != nil else {
+                throw NativeError.message("来源未提供有效的官方试听链接")
+            }
+            // Play the provider-issued preview directly. Do not persist short
+            // promotional clips or use the album duration for their timeline.
+            return Prepared(url: descriptor.url, source: descriptor.source)
+        }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let destination: URL
         if descriptor.url.isFileURL && descriptor.temporary.isEmpty {

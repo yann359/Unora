@@ -10,7 +10,15 @@ struct MiniPlayer: View {
         if let song = audio.currentSong {
             HStack(spacing: 6) {
                 Button { model.showPlayer = true } label: { HStack(spacing: 12) {
-                    CoverArt(url: song.cover, title: song.name, radius: 7).frame(width: 36, height: 36)
+                    Group {
+                        if let art = audio.currentArtwork {
+                            Image(uiImage: art.image).resizable().scaledToFill()
+                        } else {
+                            CoverArt(url: "", title: song.name, radius: 0)
+                        }
+                    }.frame(width: 36, height: 36)
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(song.name).font(.subheadline.weight(.semibold)).lineLimit(1)
                         if !typeSize.isAccessibilitySize {
@@ -62,108 +70,175 @@ struct FullPlayer: View {
     @State private var lyricLoading = false
     @State private var lyricAttempt = 0
     @State private var rate: Double = 1
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var song: Song? { audio.currentSong }
+    private var trackDuration: Double {
+        audio.duration > 0 ? audio.duration : Double(song?.duration ?? 0)
+    }
+
     var body: some View {
         GeometryReader { geometry in
-            ZStack {
-                MusicDesign.canvas(scheme).ignoresSafeArea()
-                ScrollView {
-                    let artSize = max(1, min(geometry.size.width - 2 * MusicDesign.gutter,
-                                             geometry.size.height * (typeSize.isAccessibilitySize ? 0.25 : 0.40), 410))
-                    VStack(spacing: MusicDesign.spacing) {
-                        header
-                        if page == 0 {
-                            CoverArt(url: song?.cover ?? "", title: song?.name ?? "", radius: 12)
-                                .frame(width: artSize, height: artSize)
-                                .shadow(color: .black.opacity(scheme == .dark ? 0.20 : 0.11), radius: 12, y: 5)
-                        } else if page == 1 {
-                            if let song, lyricSongKey == song.key {
-                                LyricsPane(timeline: lyrics, songKey: song.key, previewPosition: seeking ? draftPosition : nil,
-                                           sameTrack: lyricMatchesTrack, loading: lyricLoading,
-                                           error: lyricError, retry: { lyricAttempt += 1 })
-                                    .id(song.key)
-                                    .frame(height: min(geometry.size.height * 0.43, 380))
-                            } else if song != nil {
-                                ProgressView("正在读取歌词…").frame(height: min(geometry.size.height * 0.43, 380))
-                            } else {
-                                NativeEmptyState(symbol: "quote.bubble", title: "暂无歌词", detail: "播放歌曲后可查看歌词。")
-                                    .frame(height: min(geometry.size.height * 0.43, 380))
-                            }
-                        } else {
-                            QueuePane().frame(height: min(geometry.size.height * 0.43, 380))
-                        }
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "waveform")
-                                Text(audio.waiting ? "正在缓存" : sourceName)
-                                if client.isOfflinePreview { Text("· 界面样例") }
-                            }.font(.caption.weight(.semibold)).foregroundStyle(accent)
+            let compact = geometry.size.height < 650
+            let inset = min(36, max(18, geometry.size.width * 0.065))
+            Group {
+                if typeSize.isAccessibilitySize || geometry.size.height < 430 {
+                    ScrollView {
+                        playerContent(compact: true, stageHeight: max(190, min(310, geometry.size.height * 0.45)))
+                    }.scrollIndicators(.hidden)
+                } else {
+                    playerContent(compact: compact, stageHeight: nil)
+                }
+            }
+            .padding(.horizontal, inset)
+            .frame(maxWidth: 550)
+            .frame(maxWidth: .infinity)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            controls.padding(.top, 12).padding(.bottom, 6)
+                .frame(maxWidth: .infinity)
+        }
+        .background { backdrop.ignoresSafeArea() }
+        .onAppear { draftPosition = audio.position; rate = Double(audio.playbackRate) }
+        .onChange(of: audio.position) { _, value in if !seeking { draftPosition = value } }
+        .onChange(of: song?.key) { _, _ in seeking = false; draftPosition = 0 }
+        .task(id: "\(page == 1):\(song?.key ?? ""):\(lyricAttempt)") {
+            if page == 1 { await loadLyrics() }
+        }
+        .accessibilityIdentifier("full-player")
+    }
 
-                            let metadataLayout = typeSize.isAccessibilitySize
-                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                                : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
-                            metadataLayout {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(song?.name ?? "未选择歌曲").font(.title2.bold())
-                                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                                    if let artist = song?.artist, !artist.isEmpty {
-                                        Text(artist).font(.body).foregroundStyle(.secondary)
-                                    }
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                                if let song {
-                                    HStack(spacing: 2) {
-                                        Button { model.perform { try await model.favorite(song) } } label: {
-                                            Image(systemName: "heart").font(.title3).frame(width: 44, height: 44)
-                                        }.buttonStyle(.plain).accessibilityLabel("收藏当前歌曲")
-                                        SongActions(song: song)
-                                    }
-                                }
+    private var backdrop: some View {
+        let tint = audio.currentArtwork?.tint.map { Color(uiColor: $0) } ?? accent
+        let strength = contrast == .increased || reduceTransparency ? 0.08 : (scheme == .dark ? 0.40 : 0.26)
+        return MusicDesign.canvas(scheme).overlay {
+            LinearGradient(colors: [tint.opacity(strength), tint.opacity(strength * 0.52), .clear],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+    }
+
+    private func playerContent(compact: Bool, stageHeight: CGFloat?) -> some View {
+        VStack(spacing: compact ? 8 : 16) {
+            header
+            ZStack {
+                if page == 0 {
+                    GeometryReader { bounds in
+                        let side = min(bounds.size.width, bounds.size.height, 440)
+                        Group {
+                            if let art = audio.currentArtwork {
+                                Image(uiImage: art.image).resizable().scaledToFill()
+                            } else {
+                                CoverArt(url: "", title: song?.name ?? "", radius: 0)
                             }
                         }
-                        VStack(spacing: 4) {
-                            Slider(value: $draftPosition, in: 0...max(1, audio.duration > 0 ? audio.duration : Double(song?.duration ?? 0)), onEditingChanged: { editing in
-                                seeking = editing
-                                if !editing { audio.seek(draftPosition) }
-                            }).accessibilityLabel("播放进度")
-                            HStack {
-                                Text(Self.time(seeking ? draftPosition : audio.position)); Spacer()
-                                Text("−" + Self.time(max(0, audio.duration - audio.position)))
-                            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        }
-                        HStack(spacing: 36) {
-                            Button { audio.skip(-1) } label: { Image(systemName: "backward.end.fill").font(.system(size: 26)).frame(width: 48, height: 60) }.accessibilityLabel("上一首")
-                            Button { audio.togglePlayback() } label: {
-                                Image(systemName: audio.showsPauseControl ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 27, weight: .semibold)).frame(width: 64, height: 64)
-                                    .foregroundStyle(MusicDesign.onAccent).background(accent, in: Circle())
-                                    .contentShape(Rectangle())
-                            }.foregroundStyle(accent).accessibilityLabel(audio.showsPauseControl ? "暂停" : "播放")
-                                .accessibilityValue(audio.isPlaying ? "正在播放" : audio.waiting ? "正在准备" : "已暂停")
-                                .accessibilityIdentifier("full-player-play-pause")
-                            Button { audio.skip(1) } label: { Image(systemName: "forward.end.fill").font(.system(size: 26)).frame(width: 48, height: 60) }.accessibilityLabel("下一首")
-                        }.buttonStyle(.plain).foregroundStyle(.primary)
-                        if let error = audio.playerFacingError {
-                            Text(error).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        }
-                    }.frame(maxWidth: 560).frame(maxWidth: .infinity)
-                        .padding(.horizontal, MusicDesign.gutter).padding(.top, 12).padding(.bottom, 24)
-                }.scrollIndicators(.hidden)
+                        .frame(width: side, height: side)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.22 : 0.12), radius: 10, y: 5)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityHidden(true)
+                    }
+                    .transition(reduceMotion ? .identity : .scale(scale: 0.97).combined(with: .opacity))
+                } else if page == 1 {
+                    lyricPage.transition(.opacity)
+                } else {
+                    QueuePane().transition(.opacity)
+                }
             }
-        }.onAppear { draftPosition = audio.position; rate = Double(audio.playbackRate) }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                controls.padding(.top, 6).padding(.bottom, 8)
-                    .frame(maxWidth: .infinity)
-                    .background(MusicDesign.canvas(scheme))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(height: stageHeight)
+            metadata
+            progress
+            transport
+            if let error = audio.playerFacingError {
+                Text(error).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
-            .onChange(of: audio.position) { _, value in if !seeking { draftPosition = value } }
-            .onChange(of: song?.key) { _, _ in seeking = false; draftPosition = 0 }
-            .task(id: "\(page == 1):\(song?.key ?? ""):\(lyricAttempt)") {
-                if page == 1 { await loadLyrics() }
+        }.padding(.top, 12).padding(.bottom, 8)
+    }
+
+    @ViewBuilder private var lyricPage: some View {
+        if let song, lyricSongKey == song.key {
+            LyricsPane(timeline: lyrics, songKey: song.key, previewPosition: seeking ? draftPosition : nil,
+                       sameTrack: lyricMatchesTrack, loading: lyricLoading,
+                       error: lyricError, retry: { lyricAttempt += 1 })
+                .id(song.key)
+        } else if song != nil {
+            ProgressView("正在读取歌词…")
+        } else {
+            NativeEmptyState(symbol: "quote.bubble", title: "暂无歌词", detail: "播放歌曲后可查看歌词。")
+        }
+    }
+
+    private var metadata: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 4))
+        return layout {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(song?.name ?? "未选择歌曲").font(.title2.weight(.bold))
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                if let artist = song?.artist, !artist.isEmpty {
+                    Text(artist).font(.body).foregroundStyle(.secondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                }
             }
-            .accessibilityIdentifier("full-player")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { gesture in
+                if abs(gesture.translation.width) > 1.5 * abs(gesture.translation.height) {
+                    audio.skip(gesture.translation.width < 0 ? 1 : -1)
+                }
+            })
+            if let song {
+                HStack(spacing: 0) {
+                    Button { model.perform { try await model.favorite(song) } } label: {
+                        Image(systemName: "heart").font(.title3).frame(width: 44, height: 44)
+                    }.buttonStyle(.plain).accessibilityLabel("收藏当前歌曲")
+                    SongActions(song: song)
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var progress: some View {
+        let position = seeking ? draftPosition : audio.position
+        return VStack(spacing: 1) {
+            Slider(value: $draftPosition, in: 0...max(1, trackDuration)) { editing in
+                seeking = editing
+                if !editing { audio.seek(draftPosition) }
+            }
+            .disabled(trackDuration <= 0)
+            .accessibilityLabel("播放进度")
+            .accessibilityValue("\(Self.time(position))，共 \(Self.time(trackDuration))")
+            HStack {
+                Text(Self.time(position))
+                Spacer()
+                Text("−" + Self.time(max(0, trackDuration - position)))
+            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+    }
+
+    private var transport: some View {
+        HStack {
+            Button { audio.skip(-1) } label: {
+                Image(systemName: "backward.fill").font(.title2).frame(width: 52, height: 48)
+            }.accessibilityLabel("上一首")
+            Spacer()
+            Button { audio.togglePlayback() } label: {
+                Image(systemName: audio.showsPauseControl ? "pause.fill" : "play.fill")
+                    .font(.system(size: 34, weight: .semibold)).frame(width: 60, height: 52)
+                    .contentShape(Rectangle())
+            }.accessibilityLabel(audio.showsPauseControl ? "暂停" : "播放")
+                .accessibilityValue(audio.isPlaying ? "正在播放" : audio.waiting ? "正在准备" : "已暂停")
+                .accessibilityIdentifier("full-player-play-pause")
+            Spacer()
+            Button { audio.skip(1) } label: {
+                Image(systemName: "forward.fill").font(.title2).frame(width: 52, height: 48)
+            }.accessibilityLabel("下一首")
+        }.frame(maxWidth: 290).buttonStyle(.plain).foregroundStyle(.primary)
     }
     private var sourceName: String {
-        guard let source = song?.source, !source.isEmpty else { return "音频" }
+        guard let source = audio.activeSource ?? song?.source, !source.isEmpty else { return "音频" }
         if source == "local" { return "本地音乐" }
         return client.sources.first(where: { $0.id == source })?.name ?? source
     }
@@ -172,12 +247,15 @@ struct FullPlayer: View {
         HStack {
             Button { dismiss() } label: { Image(systemName: "chevron.down").font(.headline).frame(width: 44, height: 44) }.accessibilityLabel("收起播放器")
             Spacer()
-            VStack(spacing: 3) {
-                Text("正在播放").font(.caption).foregroundStyle(.secondary)
+            VStack(spacing: 2) {
                 if let album = song?.album, !album.isEmpty {
                     Text(album).font(.subheadline.weight(.semibold)).lineLimit(1)
                 }
-            }
+                Text([sourceName, audio.isPlayingPreview ? "试听" : nil, audio.waiting ? "正在准备" : nil,
+                      client.isOfflinePreview ? "界面样例" : nil]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }.accessibilityElement(children: .combine)
             Spacer()
             Menu {
                 Picker("播放速度", selection: $rate) { ForEach([0.5, 0.75, 1, 1.25, 1.5, 2], id: \.self) { value in Text("\(value, specifier: "%g")×").tag(value) } }
@@ -199,6 +277,7 @@ struct FullPlayer: View {
             }.foregroundStyle(page == 2 ? accent : .primary).accessibilityLabel("播放队列").accessibilityAddTraits(page == 2 ? .isSelected : [])
         }.padding(.horizontal, 14).buttonStyle(.plain)
             .modifier(PlayerToolbarMaterial())
+            .sensoryFeedback(.selection, trigger: page)
     }
     private func loadLyrics() async {
         guard let song else { return }
@@ -232,11 +311,15 @@ struct FullPlayer: View {
 }
 
 private struct PlayerToolbarMaterial: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     func body(content: Content) -> some View {
-        if #available(iOS 26, *) {
+        if reduceTransparency {
+            content.background(MusicDesign.surface, in: Capsule())
+        } else if #available(iOS 26, *) {
             content.glassEffect(.regular, in: .capsule)
         } else {
-            content.background(MusicDesign.surface, in: Capsule())
+            content.background(.regularMaterial, in: Capsule())
         }
     }
 }

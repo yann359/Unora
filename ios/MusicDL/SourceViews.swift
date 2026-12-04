@@ -49,9 +49,21 @@ struct PlatformScreen: View {
     @State private var categories: [NativeCategory] = []
     @State private var problem: String?
     @State private var loading = false
+    @State private var checking = false
     var body: some View {
         List {
-            Section { NavigationLink("账号与连接状态") { AccountDetailScreen(source: source) } }
+            Section {
+                NavigationLink("账号与连接状态") { AccountDetailScreen(source: source) }
+                if source.search && !client.isOfflinePreview {
+                    Button(checking ? "正在检查搜索接口…" : "检查搜索连接") {
+                        Task { checking = true; await client.checkSearchHealth(source.id); checking = false }
+                    }.disabled(checking)
+                    if let health = client.sourceSearchHealth[source.id] {
+                        Text(health.message + " · " + health.checked.formatted(date: .abbreviated, time: .shortened))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
             if loading { ProgressView("正在连接\(source.name)…") }
             if let problem { Section { Text(problem).font(.subheadline).foregroundStyle(.secondary); Button("重试") { Task { await load() } } } }
             if source.userPlaylists || source.id == "apple" { NavigationLink("我的平台歌单") { UserPlaylistsScreen(initialSource: source.id) } }

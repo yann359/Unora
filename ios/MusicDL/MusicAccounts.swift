@@ -81,6 +81,21 @@ final class MusicAccounts: ObservableObject {
         if usesAppleBrowser { return try await appleBrowser.read(path) }
         return try await readNativeApple(path)
     }
+    func catalogSongs(query: String, offset: Int) async throws -> JSONValue {
+        let storefront = try await readApple("/v1/me/storefront")
+        guard let region = storefront["data"].arrayValue.first?["id"].stringValue,
+              region.count == 2, region.allSatisfy({ $0.isASCII && $0.isLetter }) else { throw AppleBrowserError.response }
+        var components = URLComponents()
+        components.queryItems = [URLQueryItem(name: "term", value: String(query.prefix(200))),
+                                 URLQueryItem(name: "types", value: "songs"), URLQueryItem(name: "limit", value: "25"),
+                                 URLQueryItem(name: "offset", value: String(offset))]
+        let response = try await readApple("/v1/catalog/\(region.lowercased())/search?" + (components.percentEncodedQuery ?? ""))
+        let songs = response["results"]["songs"]
+        if songs == .null, case .object = response["results"] { return .object(["data": .array([])]) }
+        guard case .array = songs["data"] else { throw AppleBrowserError.response }
+        return songs
+    }
+
     private func readNativeApple(_ path: String) async throws -> JSONValue {
         guard defaults.bool(forKey: "account.apple.enabled"), nativeApple.status() == .authorized else {
             throw NativeError.message("请先连接 Apple Music，或选择系统授权并验证 MusicKit 服务。")

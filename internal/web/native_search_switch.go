@@ -68,6 +68,21 @@ func nativeSwitchMatch(original, candidate *model.Song) (float64, bool) {
 	return name*.7 + artist*.3, true
 }
 
+// Automatic replacement must be conservative: a fuzzy candidate is still useful
+// in the manual picker, but cannot silently replace a recording in the queue.
+func sameAutomaticRecording(original, candidate model.Song) bool {
+	artist := core.SearchMatchText(original.Artist)
+	if artist == "" || artist != core.SearchMatchText(candidate.Artist) ||
+		core.SearchMatchText(original.Name) != core.SearchMatchText(candidate.Name) {
+		return false
+	}
+	left, right := original.Extra["isrc"], candidate.Extra["isrc"]
+	if left != "" && right != "" && !strings.EqualFold(left, right) {
+		return false
+	}
+	return original.Duration > 0 && candidate.Duration > 0 && core.IntAbs(original.Duration-candidate.Duration) <= 3
+}
+
 func nativeSwitchCandidates(params map[string]json.RawMessage) (interface{}, error) {
 	original, err := decodeNativeSong(string(params["song"]))
 	if err != nil {
@@ -159,7 +174,9 @@ func nativeSwitchCandidates(params map[string]json.RawMessage) (interface{}, err
 }
 
 var nativeSwitchHTTP = &http.Client{Timeout: 5 * time.Second}
-var nativeSwitchDownload = core.GetDownloadFunc
+var nativeSwitchDownload = func(source string) func(*model.Song) (string, error) {
+	return core.NativeStreamURL
+}
 
 func nativeValidateSwitch(params map[string]json.RawMessage) (interface{}, error) {
 	original, err := decodeNativeSong(string(params["original"]))
@@ -174,35 +191,7 @@ func nativeValidateSwitch(params map[string]json.RawMessage) (interface{}, error
 		return nil, errors.New("歌名、歌手、时长或版本不匹配，请选择其他候选")
 	}
 	valid, err := nativeSourceCall(candidate.Source, "switch-validate", string(params["song"]), func() (bool, error) {
-		fn := nativeSwitchDownload(candidate.Source)
-		if fn == nil {
-			return false, errors.New("此来源暂不支持播放解析")
-		}
-		// Preserve all source metadata; upstream ValidatePlayable discarded Extra.
-		address, err := fn(candidate)
-		if err != nil || address == "" {
-			return false, errors.New("未取得有效音频地址，可能需要账号或会员")
-		}
-		request, err := core.BuildSourceRequest(http.MethodGet, address, candidate.Source, "bytes=0-511")
-		if err != nil {
-			return false, errors.New("音频请求无法创建")
-		}
-		response, err := nativeSwitchHTTP.Do(request)
-		if err != nil {
-			return false, errors.New("音频连接失败，请重试")
-		}
-		defer func() { _ = response.Body.Close() }()
-		if response.StatusCode != 200 && response.StatusCode != 206 {
-			return false, errors.New("音频服务器拒绝访问")
-		}
-		prefix, readErr := io.ReadAll(io.LimitReader(response.Body, 512))
-		if readErr != nil || len(prefix) < 2 {
-			return false, errors.New("音频内容不可读取")
-		}
-		if core.DetectAudioExtBySignature(prefix) == "" && !strings.HasPrefix(string(prefix), "#EXTM3U") {
-			return false, errors.New("返回内容不是可识别的音频")
-		}
-		return true, nil
+		return probeSwitchAudio(candidate)
 	})
 	if err != nil {
 		return nil, err
@@ -211,4 +200,40 @@ func nativeValidateSwitch(params map[string]json.RawMessage) (interface{}, error
 		return nil, errors.New("此候选暂不可播放")
 	}
 	return map[string]interface{}{"song": nativeSongs([]model.Song{*candidate})[0], "verified": true}, nil
+}
+
+// The provider must return readable audio with the candidate's actual credentials and quality metadata.
+func probeSwitchAudio(candidate *model.Song) (bool, error) {
+	if candidate.Source == "apple" || candidate.Source == "spotify" {
+		return false, errors.New("此来源仅开放试听，不能替换完整歌曲")
+	}
+	fn := nativeSwitchDownload(candidate.Source)
+	if fn == nil {
+		return false, errors.New("此来源暂不支持播放解析")
+	}
+	// Preserve all source metadata; upstream ValidatePlayable discarded Extra.
+	address, err := fn(candidate)
+	if err != nil || address == "" {
+		return false, errors.New("未取得有效音频地址，可能需要账号或会员")
+	}
+	request, err := core.BuildSourceRequest(http.MethodGet, address, candidate.Source, "bytes=0-511")
+	if err != nil {
+		return false, errors.New("音频请求无法创建")
+	}
+	response, err := nativeSwitchHTTP.Do(request)
+	if err != nil {
+		return false, errors.New("音频连接失败，请重试")
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != 200 && response.StatusCode != 206 {
+		return false, errors.New("音频服务器拒绝访问")
+	}
+	prefix, readErr := io.ReadAll(io.LimitReader(response.Body, 512))
+	if readErr != nil || len(prefix) < 2 {
+		return false, errors.New("音频内容不可读取")
+	}
+	if core.DetectAudioExtBySignature(prefix) == "" {
+		return false, errors.New("返回内容不是可识别的音频")
+	}
+	return true, nil
 }

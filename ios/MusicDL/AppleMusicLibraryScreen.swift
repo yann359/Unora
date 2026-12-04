@@ -60,17 +60,11 @@ struct AppleMusicLibraryScreen: View {
         do {
             let start = reset ? 0 : offset
             guard start < 5000 else { throw NativeError.message("本次最多读取5000项，请缩小范围。") }
-            let path: String
-            if kind == "search" {
-                let region = try await accounts.readApple("/v1/me/storefront")["data"].arrayValue.first?["id"].stringValue ?? ""
-                guard region.count == 2, region.allSatisfy({ $0.isASCII && $0.isLetter }) else { throw AppleBrowserError.response }
-                var components = URLComponents(); components.queryItems = [URLQueryItem(name: "term", value: String(query.prefix(200))), URLQueryItem(name: "types", value: "songs"), URLQueryItem(name: "limit", value: "25"), URLQueryItem(name: "offset", value: String(start))]
-                path = "/v1/catalog/\(region.lowercased())/search?" + (components.percentEncodedQuery ?? "")
-            } else { path = "/v1/me/library/\(kind)?limit=50&offset=\(start)" }
-            let response = try await accounts.readApple(path)
+            let value: JSONValue
+            if kind == "search" { value = try await accounts.catalogSongs(query: query, offset: start) }
+            else { value = try await accounts.readApple("/v1/me/library/\(kind)?limit=50&offset=\(start)") }
             try Task.checkCancellation()
             guard expected == revision else { return }
-            let value = kind == "search" ? response["results"]["songs"] : response
             guard case .array(let data) = value["data"] else { throw AppleBrowserError.response }
             let hasNext = !value["next"].stringValue.isEmpty
             guard !hasNext || !data.isEmpty else { throw AppleBrowserError.response }

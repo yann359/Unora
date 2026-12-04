@@ -11,7 +11,6 @@ struct LyricsPane: View {
 
     @EnvironmentObject private var audio: AudioEngine
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var position: Double { previewPosition ?? audio.lyricPosition(for: songKey) }
     private var running: Bool { scenePhase == .active && audio.isPlaying && previewPosition == nil }
@@ -28,7 +27,7 @@ struct LyricsPane: View {
         } else if timeline.lines.isEmpty {
             NativeEmptyState(symbol: "quote.bubble", title: "暂无歌词", detail: "这首歌暂时没有可用歌词。")
         } else {
-            LyricScroll(timeline: timeline, exact: exact, running: running,
+            LyricScroll(timeline: timeline, song: audio.currentSong, exact: exact, running: running,
                         position: { position }, seek: { audio.seek($0) })
         }
     }
@@ -36,6 +35,7 @@ struct LyricsPane: View {
 
 private struct LyricScroll: View {
     let timeline: LyricTimeline
+    let song: Song?
     let exact: Bool
     let running: Bool
     let position: () -> Double
@@ -44,8 +44,10 @@ private struct LyricScroll: View {
     @ScaledMetric(relativeTo: .body) private var rowSpacing = 18.0
     @State private var cue: LyricTimeline.Cue?
     @State private var following = true
+    @State private var showingDetails = false
 
     private var mode: String {
+        if timeline.sungLines.isEmpty { return "暂无演唱歌词" }
         if timeline.cues.isEmpty { return "全文歌词 · 无同步时间信息" }
         return exact ? "逐字歌词 · 依音源时间轴" : "歌词 · 逐行同步"
     }
@@ -57,6 +59,11 @@ private struct LyricScroll: View {
                     Text(mode).font(.caption).foregroundStyle(.secondary)
                         .accessibilityIdentifier("lyric-timing-mode")
                     Spacer(minLength: 4)
+                    if !timeline.details.isEmpty {
+                        Button { showingDetails = true } label: {
+                            Image(systemName: "info.circle").frame(minWidth: 44, minHeight: 44)
+                        }.accessibilityLabel("歌曲详情").accessibilityIdentifier("lyric-details")
+                    }
                     if !following {
                         Button {
                             following = true
@@ -70,7 +77,7 @@ private struct LyricScroll: View {
 
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: rowSpacing) {
-                        ForEach(timeline.lines) { line in
+                        ForEach(timeline.sungLines) { line in
                             let active = cue?.lines.contains(line.id) == true
                             if let time = line.time, !line.credit {
                                 Button {
@@ -98,7 +105,7 @@ private struct LyricScroll: View {
             .background {
                 // This updates only the clear tracking view. The lyric list is invalidated on a cue change.
                 if !timeline.cues.isEmpty {
-                    TimelineView(.animation(minimumInterval: 1.0 / 45, paused: !running)) { _ in
+                    TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !running)) { _ in
                         Color.clear.onChange(of: timeline.current(at: position()), initial: true) { _, next in
                             cue = next
                             if following { scroll(to: next, proxy: proxy) }
@@ -107,10 +114,32 @@ private struct LyricScroll: View {
                 }
             }
         }
+        .sheet(isPresented: $showingDetails) {
+            NavigationStack {
+                List {
+                    if let song {
+                        Section {
+                            LabeledContent("歌名", value: song.name)
+                            if !song.artist.isEmpty { LabeledContent("歌手", value: song.artist) }
+                            if !song.album.isEmpty { LabeledContent("专辑", value: song.album) }
+                        }
+                    }
+                    Section("歌词文件署名与资料") {
+                        ForEach(timeline.details, id: \.self) { Text($0) }
+                    }
+                }
+                .navigationTitle("歌曲详情")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showingDetails = false } } }
+            }.presentationDetents([.medium, .large])
+        }
     }
 
     private func scroll(to cue: LyricTimeline.Cue?, proxy: ScrollViewProxy) {
-        if let target = cue?.lines.first ?? timeline.lines.first?.id { move(to: target, proxy: proxy) }
+        if let target = cue?.lines.first { move(to: target, proxy: proxy) }
+        else if let first = timeline.cues.first, position() < first.start, let target = first.lines.first {
+            move(to: target, proxy: proxy)
+        }
     }
 
     private func move(to id: Int, proxy: ScrollViewProxy) {
@@ -118,13 +147,16 @@ private struct LyricScroll: View {
     }
 
     @ViewBuilder private func lyric(_ line: LyricLine, active: Bool) -> some View {
-        Group {
+        VStack(alignment: .leading, spacing: 4) {
             if active && exact && line.isWordTimed {
                 SungLyric(line: line, running: running, position: position)
             } else {
                 Text(line.text)
                     .foregroundStyle((active || line.time == nil && !line.credit) ? Color.primary : .secondary)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: active)
+            }
+            ForEach(Array(line.annotations.enumerated()), id: \.offset) { _, annotation in
+                Text(verbatim: annotation).font(.body).foregroundStyle(.secondary)
             }
         }
         .font(line.credit ? .footnote.weight(.medium) : .title2.bold())

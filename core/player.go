@@ -160,3 +160,38 @@ func PreparePlaybackSource(song *model.Song) (playURL string, tempFile string, e
 	}
 	return urlStr, "", nil
 }
+
+// NativeStreamURL resolves only media supported by the iOS file player.
+func NativeStreamURL(song *model.Song) (string, error) {
+	switch song.Source {
+	case "soda":
+		info, err := NewSodaClient(CM.Get("soda")).GetDownloadInfo(song)
+		if err != nil {
+			return "", err
+		}
+		if info == nil || info.URL == "" {
+			return "", errors.New("汽水未返回可用音频")
+		}
+		if strings.TrimSpace(info.PlayAuth) != "" {
+			return "", errors.New("此汽水曲目需要在官方播放器播放")
+		}
+		return info.URL, nil
+	case "migu":
+		info, err := migu.New(CM.Get("migu")).GetDownloadInfo(song)
+		if err != nil {
+			return "", err
+		}
+		if info == nil || info.URL == "" {
+			return "", errors.New("咪咕未返回可用音频")
+		}
+		if info.Encrypted {
+			return "", errors.New("此咪咕曲目需要在官方播放器播放")
+		}
+		return info.URL, nil
+	}
+	fn := GetDownloadFunc(song.Source)
+	if fn == nil {
+		return "", errors.New("此来源未提供播放接口")
+	}
+	return fn(song)
+}

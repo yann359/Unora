@@ -20,7 +20,7 @@ func TestSwitchWorkerPanicIsolation(t *testing.T) {
 				if stage == "search" {
 					got := searchSwitchSourceCandidates("qq", func(string) ([]model.Song, error) {
 						panic("controlled adapter failure")
-					}, "Track", "Track", "Artist", 180)
+					}, "Track", model.Song{Name: "Track", Artist: "Artist", Duration: 180})
 					if len(got) != 0 {
 						t.Fatal("panic became a song")
 					}

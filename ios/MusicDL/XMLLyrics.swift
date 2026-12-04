@@ -12,12 +12,16 @@ final class XMLLyrics: NSObject, XMLParserDelegate {
         let span: LyricSegment?
         let preserveSpace: Bool
         let timed: Bool
+        let voice: Int
+        let annotation: Int?
     }
 
     private var elements: [Element] = []
     private var lines: [LyricLine] = []
     private var paragraph: Element?
-    private var pieces: [LyricSegment] = []
+    private var voices: [[LyricSegment]] = []
+    private var notes: [(voice: Int, text: String)] = []
+    private var usesSongClock = false
     private var buffer = ""
     private var inBody = false
     private var validTTML = false
@@ -56,8 +60,13 @@ final class XMLLyrics: NSObject, XMLParserDelegate {
                 qualifiedName: String?, attributes attrs: [String: String]) {
         guard elements.count < 128 else { parser.abortParsing(); return }
         let name = elementName.split(separator: ":").last.map(String.init) ?? elementName
+        guard name != "p" || paragraph == nil else { parser.abortParsing(); return }
         if name == "Lyric_1" { qrc = attrs["LyricContent"] }
         if elements.isEmpty && name == "tt" {
+            // Apple Music and AMLL timestamps are song positions, including on nested spans.
+            usesSongClock = attrs.contains {
+                $0.key.hasPrefix("xmlns:") && ["http://itunes.apple.com/lyric-ttml-extensions", "http://www.example.com/ns/amll"].contains($0.value)
+            }
             validTTML = (attrs["ttp:timeBase"] ?? "media") == "media"
             nominalFrameRate = positive(attrs["ttp:frameRate"]) ?? 30
             frameRate = nominalFrameRate
@@ -73,21 +82,42 @@ final class XMLLyrics: NSObject, XMLParserDelegate {
         flush()
         let parent = elements.last
         let begin = attrs["begin"].flatMap(time)
-        let start = (parent?.start ?? 0) + (begin ?? 0)
-        let explicitEnd = attrs["end"].flatMap(time).map { (parent?.start ?? 0) + $0 }
+        let origin = usesSongClock ? 0 : parent?.start ?? 0
+        let start = begin.map { origin + $0 } ?? parent?.start ?? 0
+        let explicitEnd = attrs["end"].flatMap(time).map { origin + $0 }
         let durationEnd = attrs["dur"].flatMap(time).map { start + $0 }
         let end = [explicitEnd, durationEnd, parent?.end].compactMap { $0 }.min()
         let span = name == "span" && begin != nil
             ? LyricSegment(text: "", start: start, end: end) : parent?.span
         let preserve = attrs["xml:space"].map { $0 == "preserve" } ?? parent?.preserveSpace ?? false
-        let timed = begin != nil || explicitEnd != nil || durationEnd != nil || parent?.timed == true
-        let element = Element(name: name, start: start, end: end, span: span, preserveSpace: preserve, timed: timed)
+        let timed = begin != nil || parent?.timed == true
+        var voice = parent?.voice ?? 0
+        var annotation = parent?.annotation
+        if name == "p", inBody, validTTML {
+            voice = 0
+            voices = [[]]
+            notes = []
+        } else if name == "span", paragraph != nil {
+            switch attrs["ttm:role"] {
+            case "x-bg" where annotation == nil:
+                voice = voices.count
+                voices.append([])
+            case "x-translation", "x-roman":
+                annotation = notes.count
+                notes.append((voice, ""))
+            default: break
+            }
+        }
+        let element = Element(name: name, start: start, end: end, span: span, preserveSpace: preserve, timed: timed,
+                              voice: voice, annotation: annotation)
         elements.append(element)
         if name == "p", inBody, validTTML {
             paragraph = element
-            pieces = []
         }
-        if name == "br", paragraph != nil { pieces.append(LyricSegment(text: "\n", start: nil, end: nil)) }
+        if name == "br", paragraph != nil {
+            if let annotation { notes[annotation].text += "\n" }
+            else { voices[voice].append(LyricSegment(text: "\n", start: nil, end: nil)) }
+        }
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
@@ -102,11 +132,14 @@ final class XMLLyrics: NSObject, XMLParserDelegate {
         flush()
         guard let element = elements.popLast() else { return }
         if element.name == "p", let paragraph {
-            let text = pieces.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty {
+            for (voice, pieces) in voices.enumerated() {
+                let text = pieces.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { continue }
                 let segments = LyricLine.valid(pieces)
-                let start = paragraph.timed ? paragraph.start : segments.compactMap(\.start).first
-                lines.append(LyricLine(time: start, text: text, end: paragraph.end, segments: segments))
+                let firstWord = segments.compactMap(\.start).first
+                let start = voice == 0 && paragraph.timed ? paragraph.start : firstWord ?? (paragraph.timed ? paragraph.start : nil)
+                let annotations = notes.filter { $0.voice == voice }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                lines.append(LyricLine(time: start, text: text, end: paragraph.end, segments: segments, annotations: annotations))
             }
             self.paragraph = nil
         }
@@ -114,18 +147,19 @@ final class XMLLyrics: NSObject, XMLParserDelegate {
     }
 
     private func flush() {
-        guard paragraph != nil, !buffer.isEmpty else { return }
-        let element = elements.last
+        guard paragraph != nil, !buffer.isEmpty, let element = elements.last else { return }
+        defer { buffer = "" }
         var text = buffer
-        if element?.preserveSpace != true {
+        if !element.preserveSpace {
+            if usesSongClock, text.contains(where: \.isNewline), text.allSatisfy(\.isWhitespace) { return }
             text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            if pieces.last?.text.last?.isWhitespace != false && text.hasPrefix(" ") { text.removeFirst() }
+            let last = element.annotation.map { notes[$0].text.last } ?? voices[element.voice].last?.text.last
+            if last?.isWhitespace != false && text.hasPrefix(" ") { text.removeFirst() }
         }
         if !text.isEmpty {
-            let span = element?.span
-            pieces.append(LyricSegment(text: text, start: span?.start, end: span?.end))
+            if let annotation = element.annotation { notes[annotation].text += text }
+            else { voices[element.voice].append(LyricSegment(text: text, start: element.span?.start, end: element.span?.end)) }
         }
-        buffer = ""
     }
 
     private func positive(_ value: String?) -> Double? {
@@ -134,6 +168,7 @@ final class XMLLyrics: NSObject, XMLParserDelegate {
     }
 
     private func time(_ value: String) -> Double? {
+        if usesSongClock, let seconds = Double(value), seconds.isFinite, seconds >= 0 { return seconds }
         if let match = Self.offset.matches(value).first, let amount = Double(match[1]) {
             let unit = ["h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001, "f": 1 / frameRate, "t": 1 / tickRate]
             return unit[match[2]].map { amount * $0 }
