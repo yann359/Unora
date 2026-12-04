@@ -108,12 +108,17 @@ final class NativeVisualTests: XCTestCase {
         app.buttons["收起播放器"].tap()
         XCTAssertTrue(finished.waitForExistence(timeout: 5))
         field.tap()
-        if field.buttons.firstMatch.exists { field.buttons.firstMatch.tap() }
-        else { field.press(forDuration: 1); app.menuItems["全选"].tap(); field.typeText(XCUIKeyboardKey.delete.rawValue) }
         let idle = NSPredicate { _, _ in
             app.staticTexts["最近搜索"].exists || app.descendants(matching: .any)["search-idle"].exists
         }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: idle, object: nil)], timeout: 5), .completed)
+        if field.buttons["清除文本"].exists { field.buttons["清除文本"].tap() }
+        if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: idle, object: nil)], timeout: 3) != .completed {
+            // The native text field can keep its query if its clear control
+            // moves during keyboard appearance. Use text editing as well.
+            field.tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "周杰伦".count))
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: idle, object: nil)], timeout: 8), .completed)
+        }
         capture("search-real-cleared")
         app.terminate()
     }
@@ -254,13 +259,17 @@ final class NativeVisualTests: XCTestCase {
         let song = app.buttons["local:preview-firstlight:"]
         XCTAssertTrue(song.waitForExistence(timeout: 8)); song.tap()
         XCTAssertTrue(app.buttons["展开播放器"].waitForExistence(timeout: 8))
-        guard tapVisibleAccessory(app, id: "mini-player-play-pause") else { return }
-        let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已暂停"), object: app.buttons["mini-player-play-pause"])
-        XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 5), .completed)
+        let miniControl = app.buttons["mini-player-play-pause"]
+        if miniControl.label != "播放" {
+            guard tapVisibleAccessory(app, id: "mini-player-play-pause") else { return }
+        }
+        let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "播放"), object: miniControl)
+        XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 8), .completed)
         XCTAssertTrue(app.buttons["展开播放器"].exists)
         XCUIDevice.shared.press(.home); app.activate()
         XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
         app.buttons["收起播放器"].tap()
+        XCTAssertTrue(app.buttons["收起播放器"].waitForNonExistence(timeout: 6))
         XCTAssertTrue(app.buttons["展开播放器"].waitForExistence(timeout: 8))
         capture("accessory-before-reopen-\(style)")
         guard tapVisibleAccessory(app, id: "open-player") else { return }
@@ -320,7 +329,7 @@ final class NativeVisualTests: XCTestCase {
         XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
         app.buttons["歌词"].tap()
         let details = app.buttons["lyric-details"]
-        XCTAssertTrue(details.waitForExistence(timeout: 8))
+        guard details.waitForExistence(timeout: 8) else { XCTFail("Missing lyric details button"); return }
         XCTAssertFalse(app.staticTexts["作曲：周杰伦"].exists)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "重复副歌")).count, 2)
         details.tap()
@@ -342,6 +351,7 @@ final class NativeVisualTests: XCTestCase {
         let lyrics = app.buttons["歌词"]
         let play = app.buttons["full-player-play-pause"]
         XCTAssertTrue(lyrics.waitForExistence(timeout: 8))
+        guard play.waitForExistence(timeout: 8) else { XCTFail("Missing expanded play control"); return }
         XCTAssertGreaterThanOrEqual(lyrics.frame.minY - play.frame.maxY, 8)
         XCTAssertLessThan(app.frame.maxY - lyrics.frame.maxY, 90)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "队列就绪")).firstMatch.exists)

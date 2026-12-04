@@ -26,7 +26,7 @@ struct MiniPlayer: View {
                         }
                     }
                     Spacer(minLength: 4)
-                }.contentShape(Rectangle()) }
+                }.frame(minHeight: 44).contentShape(Rectangle()) }
                     .buttonStyle(.plain)
                     .simultaneousGesture(DragGesture(minimumDistance: 28).onEnded { value in
                         if abs(value.translation.width) > abs(value.translation.height) {
@@ -105,7 +105,6 @@ struct FullPlayer: View {
         .task(id: "\(page == 1):\(song?.key ?? ""):\(lyricAttempt)") {
             if page == 1 { await loadLyrics() }
         }
-        .accessibilityIdentifier("full-player")
     }
 
     private var backdrop: some View {

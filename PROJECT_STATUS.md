@@ -2,7 +2,7 @@
 
 ## 播放体验与多平台适配（2026-12-04）
 
-从 Build 107 对应的 `main`（`883d6c5`）继续，开发分支 `codex/playback-platform-refresh`。SwiftUI、现有 Go 桥接、音源目录与 AVFoundation 继续作为正常应用入口。构建通过后在下方补录 IPA 和验证记录。
+从 Build 107 对应的 `main`（`883d6c5`）继续，开发分支 `codex/playback-platform-refresh`。SwiftUI、现有 Go 桥接、音源目录与 AVFoundation 继续作为正常应用入口。
 
 - **播放界面与品牌**　全屏播放器为封面、歌词和队列保留同一舞台，底部功能固定在安全区内。封面与系统媒体界面共享降采样结果，播放器从封面像素提取颜色并按浅色、深色、高对比度和降低透明度调整背景。切换模式遵循系统减少动态效果设置。图标以 U 和音符符尾组成，已替换项目默认、深色和着色三套资源。[图标设计](docs/brand/design.md)
 - **歌词**　统一读取 LRC、YRC、QRC、KRC 和媒体时基 TTML。AMLL 风格 TTML 的绝对时间、和声、内联翻译和罗马音与通用 TTML 的相对时间分别处理。同一时刻的同文重复折叠，跨时刻副歌保留，署名移入歌曲详情。活动区按播放器时钟计算。只有原录音携带的真实逐词时间驱动渐进高亮，试听使用全文。顺序时间容器、TTML ruby 和独立 Apple 翻译轨仍待支持。
@@ -11,21 +11,21 @@
 
 ### 音源实测矩阵
 
-使用 Windows 上的独立测试数据库和匿名网络，以「周杰伦」查询两次。结果按单项能力记录。搜索成功表示目录返回结果，封面栏关注元数据，试听和音质需另以播放器核对。旧包抽样与授权说明保留在历史记录中。
+使用 Windows 上的独立测试数据库和匿名网络，以「周杰伦」查询两次，以「晴天」复测歌曲、专辑和公开歌单。结果按单项能力记录。音频前缀只验证少量可识别字节。完整播放、实际音质和个人歌单需用授权账户另测。
 
 | 来源 | 搜索实测 | 播放与音质 | 封面与歌词 | 账号和歌单 |
 | --- | --- | --- | --- | --- |
-| Apple Music | 兼容目录两次各 30 首。官方目录路径待真实签名授权 | 试听路径及原平台入口。MusicKit 应用内完整播放待接入 | 官方封面字段已接入。实时 TTML 待验证 | MusicKit 系统授权及歌单导入路径已有实现，待签名设备和有资格账户 |
+| Apple Music | 兼容目录返回 30 首。「晴天」有 20 张专辑、9 张歌单。官方目录待签名授权 | 试听路径及原平台入口。MusicKit 应用内完整播放待接入 | 抽样有封面地址。实时 TTML 待验证 | MusicKit 系统授权及歌单导入路径已有实现，待签名设备和有资格账户 |
 | Spotify | 当前环境缺自有 Client ID 和授权 | 依平台提供的官方试听，可打开原平台。iOS SDK 的 App Remote 控制待接入 | 依 Web API 封面。官方歌词接口未接入 | 保留 PKCE 和歌单导入，配额与授权待测试账号 |
 | 网易云音乐 | 两次 HTTP 502 | 合法可达流待真机核对，码率待测 | 兼容封面与 LRC/YRC，历史样本有逐行词 | 兼容扫码及歌单，待真实账号 |
-| QQ 音乐 | 两次网关响应但返回 0 首。当前样本不可用 | 可达流和音质待测 | 兼容专辑封面与 QRC，历史样本有逐字 | 当前使用既有凭证和导入接口，官方第三方账号接入待确认 |
+| QQ 音乐 | 「周杰伦」返回空。「晴天」返回 3 首、10 张专辑、18 张歌单，部分支持 | 1 个样本返回可识别音频前缀，整曲与音质待测 | 抽样有封面地址和歌词。历史 QRC 样本有逐字 | 当前使用既有凭证和导入接口，官方第三方账号接入待确认 |
 | 汽水音乐 | 两次返回空或无效 JSON。当前样本不可用 | 仅尝试明文完整流，官方保护曲目需原平台 | 兼容封面与歌词，本轮回包待测 | 既有凭证和兼容歌单入口，官方接入资格待确认 |
-| 酷狗音乐 | 10 首 / 一次超时，部分支持 | 可达流和音质待测 | 兼容封面与 KRC，历史样本有逐字 | 既有来源账号能力及歌单待真机抽查 |
-| 酷我音乐 | 8 首 / 一次超时，部分支持 | 可达流和音质待测 | 兼容封面与 LRC，历史样本有逐行 | 兼容公开歌单，个人歌单适配不可用 |
+| 酷狗音乐 | 10 首 / 一次超时。「晴天」有 10 张专辑和 10 张歌单，歌曲为空 | 可达流和音质待测 | 兼容封面与 KRC，历史样本有逐字 | 既有来源账号能力及歌单待真机抽查 |
+| 酷我音乐 | 8 首 / 一次超时。「晴天」有 4 首、10 张专辑、10 张歌单 | 抽样未确认音频前缀，音质待测 | 抽样有封面地址与歌词，历史样本有逐行 | 兼容公开歌单，个人歌单适配不可用 |
 
 ### 调研与许可
 
-- Apple 的用户指南显示迷你栏、播放页、队列和歌词的层级关系。Unora 将原生控件保留在底部，采用独立的封面取色、排版和图标。使用系统 Liquid Glass 时尊重系统的透明度和对比度配置。Apple Music 本体的动画内部参数与触感强度缺少运行时样本。[iOS 播放队列](https://support.apple.com/en-ca/guide/iphone/ipha4521ef7d/27/ios/27) · [Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass) · [图标规范](https://developer.apple.com/design/human-interface-guidelines/app-icons)
+- Apple 的 iOS 27 指南记录从迷你栏进入播放页、点击歌词跳转及独立查看署名的路径。Unora 用系统语义字号呈现曲名和歌手，在大字号和短屏开放纵向滚动。封面最大 440 点，播放按钮保留 60 × 52 点触控区域，底栏采用原生 Liquid Glass 或系统材质，并遵循透明度和对比度设置。Apple Music 本体的动画内部参数与触感强度缺少运行时样本。[iOS 播放队列](https://support.apple.com/en-ca/guide/iphone/ipha4521ef7d/27/ios/27) · [歌曲署名和歌词](https://support.apple.com/en-ca/guide/iphone/iphb9bf483aa/27/ios/27) · [Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass) · [图标规范](https://developer.apple.com/design/human-interface-guidelines/app-icons)
 - REA 对已发行的 Build 107 做包结构与完整性复核，SHA-256 与发行记录一致。证据 `ev_50a38476b9daa1891b5a2ca5ed174a660c27fb7c247ed951154aad4c2fb4666c`。它对应 Unora 的静态发行包。Apple Music 的公开操作与设计说明来自 Apple 文档。
 - 对比同源适配库的版本 `1d7694026e7f`、聚合 API `7b24f0ed4a21`、参考播放器 `157d2ddb71d2` 及 Folia `a82d000d077e`，均为 AGPL-3.0。前两项目基于同一个源库，可比较接口统一和音质表达。Folia 的来源插件和歌词时间轴提供架构参考。此轮继续使用已经列入第三方许可清单的固定 Go 依赖。[music-lib](https://github.com/guohuiyuan/music-lib) · [go-music-api](https://github.com/guohuiyuan/go-music-api) · [go-music-dl](https://github.com/guohuiyuan/go-music-dl) · [Folia](https://github.com/chthollyphile/folia-major)
 - AMLL `4d8e0270e95c` 为 AGPL-3.0。TTML DB `1f62b7b06f15` 在 GitHub 标为 CC0-1.0。只参考格式规范，测试文本为自编内容，无需分发库里的歌词。 [AMLL 格式文档](https://github.com/amll-dev/applemusic-like-lyrics/blob/main/packages/docs/src/content/docs/en/guides/lyric/ttml.md) · [TTML DB](https://github.com/amll-dev/amll-ttml-db)
@@ -33,7 +33,8 @@
 
 ### 当前验收
 
-- Windows 的 Go 全量回归、12 项 JavaScript 测试及 7 项 IPA 校验器测试已通过第一轮。集成修改后的 Apple 平台构建和测试由现有 macOS 工作流完成。
+- Build 110 对应 `cf99ced9d57c6a7cd5f05f6ec8ad46972af47a3c`。iPhoneOS arm64，最低 iOS 18，未签名供个人重签，大小 14,132,849 字节。SHA-256 为 `5f19d6404826b808491145488a486c62b9ac38cd8e9bcb695e15bce893d6fb99`。核对 377 个归档文件、Mach-O 平台及签名、启动图标、后台音频声明和 Siri 快捷指令元数据，REA 包证据 `ev_44237ef4f3084177eee9825946df457428b19a5d6b07533ec6f43527031c49ba`。[构建流程](https://github.com/yann359/Unora/actions/runs/47334417444) · [IPA 与对应源码](https://github.com/yann359/Unora/actions/runs/47334417444/artifacts/15841358318)
+- Windows 的 Go 全量回归、Go vet、12 项 JavaScript 测试及 7 项 IPA 校验器测试通过。集成修改后的 Apple 平台构建和测试运行在现有 macOS 工作流。
 - iPhone 的个人重签、真实账号、整曲、音质、锁屏、灵动岛、Siri、AirPlay、后台耗电和不同尺寸下的触感待真机验收。Apple Music 实际歌词回包和兼容源的服务可靠性取决于平台与地区。
 
 ## 播放界面与逐字歌词（2026-12-03）
