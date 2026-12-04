@@ -18,6 +18,28 @@ import (
 	"github.com/guohuiyuan/music-lib/model"
 )
 
+func TestNativeSearchRetriesOneGatewayResponse(t *testing.T) {
+	for _, item := range []struct {
+		message string
+		calls   int
+	}{
+		{"http post failed: status 502", 2},
+		{"Spotify API HTTP 401", 1},
+		{"http post failed: status 429", 1},
+	} {
+		t.Run(item.message, func(t *testing.T) {
+			calls := 0
+			_, err := nativeSourceCall("netease", "search-song", item.message, func() (string, error) {
+				calls++
+				return "", errors.New(item.message)
+			})
+			if err == nil || calls != item.calls {
+				t.Fatalf("calls=%d, expected %d, err=%v", calls, item.calls, err)
+			}
+		})
+	}
+}
+
 // A subprocess owns the process-scoped DB/queue, so normal tests and user data
 // are never attached to or closed by this real initialization regression.
 func TestNativeServiceActualStartupWithoutLoopback(t *testing.T) {

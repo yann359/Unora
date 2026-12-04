@@ -10,6 +10,7 @@ import (
 
 	"github.com/guohuiyuan/music-lib/migu"
 	"github.com/guohuiyuan/music-lib/model"
+	"github.com/guohuiyuan/music-lib/soda"
 )
 
 // ResolveFFplayPath 解析 ffplay 可执行文件路径。
@@ -163,16 +164,20 @@ func PreparePlaybackSource(song *model.Song) (playURL string, tempFile string, e
 
 // NativeStreamURL resolves only media supported by the iOS file player.
 func NativeStreamURL(song *model.Song) (string, error) {
+	if song == nil {
+		return "", errors.New("missing song")
+	}
 	switch song.Source {
 	case "soda":
-		info, err := NewSodaClient(CM.Get("soda")).GetDownloadInfo(song)
+		client := soda.New(CM.Get("soda")).ClearSigner().ClearLocalSigner()
+		info, err := client.GetDownloadInfo(song)
 		if err != nil {
 			return "", err
 		}
 		if info == nil || info.URL == "" {
 			return "", errors.New("汽水未返回可用音频")
 		}
-		if strings.TrimSpace(info.PlayAuth) != "" {
+		if info.Preview || strings.TrimSpace(info.PlayAuth) != "" {
 			return "", errors.New("此汽水曲目需要在官方播放器播放")
 		}
 		return info.URL, nil
@@ -188,6 +193,12 @@ func NativeStreamURL(song *model.Song) (string, error) {
 			return "", errors.New("此咪咕曲目需要在官方播放器播放")
 		}
 		return info.URL, nil
+	case "apple", "spotify":
+		address, err := GetDownloadFunc(song.Source)(song)
+		if err != nil && !strings.Contains(err.Error(), "Spotify API HTTP 401") {
+			return "", errors.New("平台暂未提供可播放的试听片段，可从歌曲菜单打开原平台")
+		}
+		return address, err
 	}
 	fn := GetDownloadFunc(song.Source)
 	if fn == nil {

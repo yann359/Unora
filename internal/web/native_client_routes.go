@@ -113,6 +113,10 @@ func nativeJSONRoute(action string, params map[string]json.RawMessage) (interfac
 			return nil, errors.New("invalid download songs")
 		}
 		for _, song := range songs {
+			switch song["source"] {
+			case "apple", "spotify", "soda", "migu":
+				return nil, errors.New("此来源暂不支持在 Unora 导出音频")
+			}
 			if extra, ok := song["extra"]; ok {
 				if _, ok := extra.(string); !ok {
 					encoded, _ := json.Marshal(extra)

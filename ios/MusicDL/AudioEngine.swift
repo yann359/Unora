@@ -38,7 +38,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     var canUseExactLyricTiming: Bool {
         guard let item = player.currentItem, let source = itemSources[ObjectIdentifier(item)],
               let song = currentSong else { return true }
-        return source == song.source
+        return !isPlayingPreview && source == song.source
     }
     var playbackRate: Float { speed }
     var loopMode: String { loop }

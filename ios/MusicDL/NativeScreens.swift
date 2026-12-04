@@ -272,7 +272,9 @@ struct SongActions: View {
                     }
                 }
             }
-            Button("下载原音质", systemImage: "arrow.down.circle") { model.perform { try await client.enqueueDownload([song]); model.notify("已加入下载任务") } }.disabled(!song.sourceAvailable)
+            if song.canRequestDownload {
+                Button("下载原音质", systemImage: "arrow.down.circle") { model.perform { try await client.enqueueDownload([song]); model.notify("已加入下载任务") } }
+            }
             Button("尝试其他音源", systemImage: "arrow.triangle.2.circlepath") { showSourceSwitch = true }
             if let url = song.officialPlaybackURL {
                 Link(destination: url) { Label("在原平台播放", systemImage: "arrow.up.right.square") }
@@ -365,7 +367,7 @@ struct SongDetailScreen: View {
                 })
             }.padding(.horizontal, 22).padding(.bottom, 28)
         }.background(MusicDesign.canvas(scheme)).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { model.perform { try await client.enqueueDownload(songs.filter(\.sourceAvailable)); model.notify("已加入下载任务") } } label: { Image(systemName: "arrow.down.circle") }.disabled(!songs.contains(where: \.sourceAvailable)).accessibilityLabel("下载全部") } }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { model.perform { try await client.enqueueDownload(songs.filter(\.canRequestDownload)); model.notify("可下载的曲目已加入任务") } } label: { Image(systemName: "arrow.down.circle") }.disabled(!songs.contains(where: \.canRequestDownload)).accessibilityLabel("下载可用曲目") } }
             .task(id: requestKey + "\n\(attempt)") { await load() }
             .refreshable { await load(force: true) }
             .sheet(isPresented: $addSheet) {

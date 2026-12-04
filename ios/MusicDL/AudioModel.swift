@@ -35,6 +35,7 @@ struct Song: Codable, Equatable {
         return nil
     }
     var sourceAvailable: Bool { ["netease", "apple", "qq", "soda", "kugou", "spotify", "kuwo", "migu", "fivesing", "jamendo", "joox", "qianqian", "bilibili", "local", "local-file"].contains(source) }
+    var canRequestDownload: Bool { sourceAvailable && !["apple", "spotify", "soda", "migu"].contains(source) }
 }
 
 struct PlaybackRequest: Decodable {

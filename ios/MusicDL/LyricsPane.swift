@@ -13,7 +13,7 @@ struct LyricsPane: View {
     @Environment(\.scenePhase) private var scenePhase
 
     private var position: Double { previewPosition ?? audio.lyricPosition(for: songKey) }
-    private var running: Bool { scenePhase == .active && audio.isPlaying && previewPosition == nil }
+    private var running: Bool { scenePhase == .active && audio.isPlaying && previewPosition == nil && !audio.isPlayingPreview }
     private var exact: Bool { sameTrack && timeline.hasWordTimings && audio.canUseExactLyricTiming }
 
     var body: some View {
@@ -27,7 +27,7 @@ struct LyricsPane: View {
         } else if timeline.lines.isEmpty {
             NativeEmptyState(symbol: "quote.bubble", title: "暂无歌词", detail: "这首歌暂时没有可用歌词。")
         } else {
-            LyricScroll(timeline: timeline, song: audio.currentSong, exact: exact, running: running,
+            LyricScroll(timeline: timeline, song: audio.currentSong, exact: exact, synchronizes: !audio.isPlayingPreview, running: running,
                         position: { position }, seek: { audio.seek($0) })
         }
     }
@@ -37,6 +37,7 @@ private struct LyricScroll: View {
     let timeline: LyricTimeline
     let song: Song?
     let exact: Bool
+    let synchronizes: Bool
     let running: Bool
     let position: () -> Double
     let seek: (Double) -> Void
@@ -48,6 +49,7 @@ private struct LyricScroll: View {
 
     private var mode: String {
         if timeline.sungLines.isEmpty { return "暂无演唱歌词" }
+        if !synchronizes { return "试听模式 · 全文歌词" }
         if timeline.cues.isEmpty { return "全文歌词 · 无同步时间信息" }
         return exact ? "逐字歌词 · 依音源时间轴" : "歌词 · 逐行同步"
     }
@@ -64,7 +66,7 @@ private struct LyricScroll: View {
                             Image(systemName: "info.circle").frame(minWidth: 44, minHeight: 44)
                         }.accessibilityLabel("歌曲详情").accessibilityIdentifier("lyric-details")
                     }
-                    if !following {
+                    if synchronizes && !following {
                         Button {
                             following = true
                             scroll(to: cue, proxy: proxy)
@@ -78,8 +80,8 @@ private struct LyricScroll: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: rowSpacing) {
                         ForEach(timeline.sungLines) { line in
-                            let active = cue?.lines.contains(line.id) == true
-                            if let time = line.time, !line.credit {
+                            let active = synchronizes && cue?.lines.contains(line.id) == true
+                            if let time = line.time, synchronizes {
                                 Button {
                                     following = true
                                     seek(time)
@@ -104,7 +106,7 @@ private struct LyricScroll: View {
             }
             .background {
                 // This updates only the clear tracking view. The lyric list is invalidated on a cue change.
-                if !timeline.cues.isEmpty {
+                if synchronizes && !timeline.cues.isEmpty {
                     TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !running)) { _ in
                         Color.clear.onChange(of: timeline.current(at: position()), initial: true) { _, next in
                             cue = next
@@ -152,7 +154,7 @@ private struct LyricScroll: View {
                 SungLyric(line: line, running: running, position: position)
             } else {
                 Text(line.text)
-                    .foregroundStyle((active || line.time == nil && !line.credit) ? Color.primary : .secondary)
+                    .foregroundStyle((active || !synchronizes || line.time == nil) ? Color.primary : .secondary)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: active)
             }
             ForEach(Array(line.annotations.enumerated()), id: \.offset) { _, annotation in

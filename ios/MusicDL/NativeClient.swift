@@ -481,8 +481,10 @@ final class NativeClient: ObservableObject {
                 let id = row["id"].stringValue, info = row["attributes"]
                 guard !id.isEmpty, !info["name"].stringValue.isEmpty else { return nil }
                 let artwork = info["artwork"]["url"].stringValue.replacingOccurrences(of: "{w}", with: "600").replacingOccurrences(of: "{h}", with: "600")
+                let seconds = info["durationInMillis"].numberValue / 1000
+                let duration = seconds.isFinite && (0...86_400).contains(seconds) ? Int(seconds) : 0
                 return Song(id: id, source: "apple", name: info["name"].stringValue, artist: info["artistName"].stringValue,
-                            album: info["albumName"].stringValue, cover: artwork, duration: Int(info["durationInMillis"].numberValue / 1000),
+                            album: info["albumName"].stringValue, cover: artwork, duration: duration,
                             extra: "", link: info["url"].stringValue)
             }
             return NativeSearchResult(songs: songs)

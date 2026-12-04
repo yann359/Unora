@@ -72,8 +72,9 @@ func nativeSwitchMatch(original, candidate *model.Song) (float64, bool) {
 // in the manual picker, but cannot silently replace a recording in the queue.
 func sameAutomaticRecording(original, candidate model.Song) bool {
 	artist := core.SearchMatchText(original.Artist)
+	title := core.SearchMatchText(original.Name)
 	if artist == "" || artist != core.SearchMatchText(candidate.Artist) ||
-		core.SearchMatchText(original.Name) != core.SearchMatchText(candidate.Name) {
+		title == "" || title != core.SearchMatchText(candidate.Name) {
 		return false
 	}
 	left, right := original.Extra["isrc"], candidate.Extra["isrc"]

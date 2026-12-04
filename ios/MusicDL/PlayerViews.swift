@@ -74,7 +74,7 @@ struct FullPlayer: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var song: Song? { audio.currentSong }
     private var trackDuration: Double {
-        audio.duration > 0 ? audio.duration : Double(song?.duration ?? 0)
+        audio.duration > 0 ? audio.duration : audio.isPlayingPreview ? 0 : Double(song?.duration ?? 0)
     }
 
     var body: some View {

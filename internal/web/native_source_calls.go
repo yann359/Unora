@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,7 +22,29 @@ func nativeSourceCall[T any](source, operation, identity string, fn func() (T, e
 	if !core.IsMusicPlatform(source) {
 		return zero, fmt.Errorf("unsupported source: %s", source)
 	}
+	if strings.HasPrefix(operation, "search-") {
+		original := fn
+		fn = func() (T, error) {
+			started := time.Now()
+			value, err := original()
+			if err != nil && time.Since(started) < nativeSourceTimeout/2 && retryableSearchResponse(err.Error()) {
+				return original()
+			}
+			return value, err
+		}
+	}
 	return boundedSourceCall(source, operation, identity, nativeSourceTimeout, fn)
+}
+
+// Legacy adapters expose gateway responses as error text. Limit retries to
+// those responses, leaving authorization, rate limits and empty results alone.
+func retryableSearchResponse(message string) bool {
+	for _, code := range []string{"502", "503", "504"} {
+		if strings.HasSuffix(message, "failed: status "+code) || strings.HasSuffix(message, "HTTP "+code) {
+			return true
+		}
+	}
+	return false
 }
 
 // Also used by the legacy automatic-switch path. Its workers need the same
