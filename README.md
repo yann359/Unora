@@ -6,7 +6,7 @@
 
 Unora 是一个独立维护的开源音乐客户端。iPhone 上可以从发现页进入真实歌单，在一个搜索框内查歌曲、专辑和歌单，再把来自不同来源的内容整理进自己的音乐库。
 
-[English](README.en.md) · [下载安装](https://github.com/yann359/Unora/releases) · [开发状态](PROJECT_STATUS.md) · [更新记录](CHANGELOG.md)
+[English](README.en.md) · [下载最新稳定版](https://github.com/yann359/Unora/releases/latest) · [历史版本](https://github.com/yann359/Unora/releases) · [开发状态](PROJECT_STATUS.md) · [更新记录](CHANGELOG.md)
 
 ## 产品截图
 
@@ -21,7 +21,7 @@ iPhone 17 Pro Max 模拟器，Unora 1.0.0 · Build 102。更多验证页面见[�
 
 ## 在 iPhone 上使用
 
-1. 从 Release 下载 `Unora.ipa`。同时提供 SHA-256、对应提交源码和第三方许可证。
+1. 从 Release 下载版本对应的 IPA。新版本采用 `Unora-v版本-Build编号.ipa`，并附 SHA-256、对应提交源码和第三方许可证。
 2. 在 SideStore 或兼容的个人签名工具中选择这个 IPA，完成签名后安装。更新旧版时先备份，并使用原签名身份。最低系统版本为 iOS 18。
 3. 使用「发现」浏览歌单，或在「搜索」中选择内容类型和音源。打开「我的」可管理账号、外观和本地数据。
 
@@ -39,7 +39,7 @@ macOS、Xcode 26 或更新版本、iPhoneOS SDK、Go 1.26.1、XcodeGen 和 Pytho
 bash ios/scripts/package.sh
 ```
 
-输出为 `Unora.ipa`。SwiftUI 项目由 `ios/project.yml` 生成，通过 C 接口复用 Go 音源、SQLite 和歌单服务。维护者推送 `ios-*` 标签后，iOS 工作流在模拟器测试通过后创建 Release。Web、桌面、Android 和 TUI 的源码也随仓库提供。[原跨平台构建指南](https://github.com/yann359/go-music-dl/blob/9a714866b9f44a83029332add6536964d36dca49/README.md)
+输出为 `Unora-v版本-Build编号.ipa`。SwiftUI 项目由 `ios/project.yml` 生成，通过 C 接口复用 Go 音源、SQLite 和歌单服务。维护者推送 `ios-vX.Y.Z` 标签后，原生 iOS 工作流在包体验证与模拟器测试通过后创建 Release。Web、桌面、Android 和 TUI 的源码也随仓库提供。[原跨平台构建指南](https://github.com/yann359/go-music-dl/blob/9a714866b9f44a83029332add6536964d36dca49/README.md)
 
 ## 开源
 

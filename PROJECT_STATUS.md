@@ -1,5 +1,37 @@
 # Unora 开发交接
 
+## 播放内核与发布规则（2026-12-07）
+
+本轮基于 Build 111 发布分支，使用 SwiftUI、Go C ABI 和 AVFoundation。版本提升至 1.1.0。沿用现有音源、数据库和应用标识。
+
+- **导航**　旧实现把任何后台返回都视为播放入口。现在原生导航栈在热启动时保持原位，冷启动恢复上次 Tab 并打开该 Tab 的根页面。已展开的歌词或队列在热启动时保持原来的视图状态。只有明确点按迷你栏或请求 `unora://now-playing` 且已有队列时才展开。系统媒体入口继续可激活应用和发送媒体指令，iOS 的公开 MediaPlayer 不为普通激活提供来源，不能据此判断它来自桌面图标还是灵动岛。旧记录中的自动打开策略已废止。
+- **在线与性能**　播放器按需读取 HTTP 音频，常规地址走 AVFoundation，必须带公开 Referer 的渐进式清晰音频走内存范围回调。流请求随播放项释放，账号凭证只参与平台解析。原生队列最多准备当前与下一首，切歌取消旧 Go 请求的等待并限制仍在执行的旧适配器调用。Tab 根视图只观察队列有无歌曲。保留背景音频、锁屏、控制中心、AirPlay 和现有歌词刷新。清理旧在线播放缓存目录中的 UUID 文件与独立的手动灵动岛修复页。
+- **录音身份**　保存平台原记录。临时映射命中时重新解析当前授权地址。匹配按 ISRC、MusicBrainz Recording ID、曲名、歌手、专辑及精确时长排序。统一简繁体、字符宽度、标点和大小写。现场、翻唱、混音、重制、Demo 和语言版本冲突会拒绝。只有长曲名在歌手、专辑及时长均一致时可模糊匹配。时间相近且同平台候选并列时跳过该来源。授权流经过短范围音频检查后才交给 AVFoundation；解码与播放状态由播放器决定。
+- **《玻璃》回归**　Apple 官方正片 ID 为 `6769327013`，页面把 Demo 单列。公开搜索找到 Apple 的 185 秒正片与酷狗同名同歌手的 185 秒候选。Apple 试听返回可识别音频字节。酷狗抽样返回歌词，音频探测失败。原错误来自旧实现把候选未通过音频检查的结果直接显示在 UI。应用现在使用简明提示，并在整曲替代耗尽后尝试能验证的同录音官方试听。用户设备上的原始条目、账户权限和 CDN 响应待真机复现。[Apple Music 正片](https://music.apple.com/us/song/6769327013)
+- **版本与发布**　`ios/project.yml` 管理 SemVer。iOS 正式标签为 `ios-vX.Y.Z`，GitHub Actions 的单调递增 Build 编号在发布时与历史校验。稳定发布只在构建、校验和模拟器回归通过后进行。正式下载走 Releases，IPA 命名为 `Unora-v版本-Build编号.ipa`，附源码、校验和和许可。README 的 Latest 链接随稳定版自动更新。历史标签、Release 和安装包保留。完整长期规则见 [AGENTS.md](AGENTS.md)。
+
+### 调研依据
+
+- Music Assistant（Apache-2.0）的 `compare.py` 把映射、ISRC 和元数据置信度用于录音识别。Trackhop（AGPL-3.0）基于歌曲 ID、歌手列表、专辑、时间和 ISRC 做曲库转移匹配。beets（MIT）在可用时优先 MusicBrainz ID，之后以加权字段差异排序。Unora 复用这些思路，不增加服务器，不把本地曲库发到 MusicBrainz。MusicBrainz Recording ID 来自已有可信元数据时才参与本地匹配。[Music Assistant 比较逻辑](https://github.com/music-assistant/server/blob/dev/music_assistant/helpers/compare.py) · [Trackhop](https://github.com/xlollx/Trackhop) · [beets 匹配源码](https://github.com/beetbox/beets/blob/master/beets/autotag/match.py) · [MusicBrainz API](https://musicbrainz.org/doc/MusicBrainz_API)
+- Folia 与 go-music-dl 均为 AGPL-3.0。参考它们的音源与歌词适配边界，继续使用现有固定依赖和许可清单。Spotify App Remote 控制已安装的 Spotify 客户端，Apple MusicKit 整曲需要签名权限和订阅。本轮保留官方目录、账号、原平台入口及获准试听。[Folia](https://github.com/chthollyphile/folia-major) · [go-music-dl](https://github.com/guohuiyuan/go-music-dl) · [Spotify iOS SDK](https://github.com/spotify/ios-sdk) · [Apple MusicKit](https://developer.apple.com/musickit/)
+- REA 复核 Build 111 的发行包，证据 `ev_3a2b949e7ebed095b735a866599b608699a92a222551c263210335931df5dd8b`。导航因果来自源码和模拟器回归，包体静态证据不能判断真实 iPhone 动效或耗电。减少 SwiftUI 依赖范围的依据来自 Apple 的性能文档。持续保留真实歌词的原生时间基准。[SwiftUI Instruments](https://developer.apple.com/videos/play/wwdc2025/306/) · [AVAssetResourceLoadingDataRequest](https://developer.apple.com/documentation/avfoundation/avassetresourceloadingdatarequest)
+
+### 当前服务能力及验收范围
+
+匿名网络和独立测试数据库只验证公开目录与请求响应。播放探测中的音频字节不代表完整曲目已在 iPhone 播放。
+
+| 来源 | 本轮搜索、元数据、歌词 | 授权、歌单、播放 |
+| --- | --- | --- |
+| Apple Music | 兼容目录检出《玻璃》正片并返回封面字段，抽样歌词缺失 | 已确认公开试听的音频响应。官方授权及个人歌单留待有资格设备账户。 |
+| Spotify | 官方曲目可查询，应用内 Web API 测试需实际授权。保留官方 ISRC 字段。 | PKCE 与歌单入口保留。App Remote、真实账号及实际播放待验。 |
+| 网易云 | 匿名《玻璃》搜索请求失败 | 保留兼容授权、歌单和流解析。该曲的账号资格与整曲待验证。 |
+| QQ 音乐 | 两种查询返回 3、6 个结果，本次未确认指定录音 | 既有歌单和授权入口保留。本曲播放和账号待验证。 |
+| 汽水音乐 | 匿名搜索请求失败 | 保留现有歌单与授权路径，播放只接受许可的清晰完整流。 |
+| 酷狗音乐 | 检出目标录音及歌词 | 本曲音频前缀探测失败。个人账号和实际整曲待验。 |
+| 酷我音乐 | 查询返回 1、2 首，未确认指定录音 | 公开歌单路径保留。当前无个人歌单适配，本曲播放待验证。 |
+
+设备侧 30 分钟后台播放、真实弱网、锁屏与灵动岛、AirPlay、ProMotion、Time Profiler、SwiftUI Instrument、功耗和内存泄漏数据仍需可连接的 iPhone 和 Xcode Instruments。模拟器与匿名探测结果不作为这些项目的验收依据。
+
 ## 播放体验与多平台适配（2026-12-04）
 
 从 Build 107 对应的 `main`（`883d6c5`）继续，开发分支 `codex/playback-platform-refresh`。SwiftUI、现有 Go 桥接、音源目录与 AVFoundation 继续作为正常应用入口。

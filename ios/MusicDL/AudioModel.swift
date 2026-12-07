@@ -53,6 +53,7 @@ struct AssetDescriptor: Decodable {
     var temporary: String
     var source: String
     var id: String
+    var song: Song? = nil
 }
 
 enum NativeError: LocalizedError {
@@ -65,6 +66,13 @@ enum NativeError: LocalizedError {
 enum GoBridge {
     // Go may perform network I/O. Never call it on the UI/audio thread.
     private static let worker = DispatchQueue(label: "musicdl.resolver", qos: .userInitiated)
+    private static let audioWorkers: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "unora.playback-resolution"
+        queue.qualityOfService = .userInitiated
+        queue.maxConcurrentOperationCount = 2
+        return queue
+    }()
 
     static func start(root: String) async throws -> URL {
         let data = try await call { root.withCString { MusicDLStart(UnsafeMutablePointer(mutating: $0)) } }
@@ -93,10 +101,24 @@ enum GoBridge {
         }
     }
     private static func resolveRequest(_ encoded: String, fallback: Bool) async throws -> AssetDescriptor {
-        let data = try await call {
-            encoded.withCString { MusicDLResolve(UnsafeMutablePointer(mutating: $0), fallback ? 1 : 0) }
+        try Task.checkCancellation()
+        let id = UUID().uuidString
+        id.withCString { MusicDLBeginResolve(UnsafeMutablePointer(mutating: $0)) }
+        return try await withTaskCancellationHandler {
+            let data: Data = try await withCheckedThrowingContinuation { continuation in
+                audioWorkers.addOperation {
+                    let pointer = id.withCString { idPointer in
+                        encoded.withCString { MusicDLResolveRequest(UnsafeMutablePointer(mutating: idPointer), UnsafeMutablePointer(mutating: $0), fallback ? 1 : 0) }
+                    }
+                    do { continuation.resume(returning: try decodeResponse(pointer)) }
+                    catch { continuation.resume(throwing: error) }
+                }
+            }
+            try Task.checkCancellation()
+            return try JSONDecoder().decode(AssetDescriptor.self, from: data)
+        } onCancel: {
+            id.withCString { MusicDLCancelResolve(UnsafeMutablePointer(mutating: $0)) }
         }
-        return try JSONDecoder().decode(AssetDescriptor.self, from: data)
     }
 
     static func installSpotifySession(accessToken: String, expires: Date) async throws {
@@ -109,130 +131,61 @@ enum GoBridge {
     private static func call(_ operation: @escaping () -> UnsafeMutablePointer<CChar>?) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
             worker.async {
-                guard let pointer = operation() else {
-                    continuation.resume(throwing: NativeError.message("原生 Go 桥接返回为空")); return
-                }
-                let data = Data(String(cString: pointer).utf8)
-                MusicDLFree(pointer)
-                if let object = try? JSONSerialization.jsonObject(with: data) as? [String: String],
-                   let error = object["error"] {
-                    continuation.resume(throwing: NativeError.message(error))
-                } else { continuation.resume(returning: data) }
+                do { continuation.resume(returning: try decodeResponse(operation())) }
+                catch { continuation.resume(throwing: error) }
             }
         }
+    }
+
+    private static func decodeResponse(_ pointer: UnsafeMutablePointer<CChar>?) throws -> Data {
+        guard let pointer else { throw NativeError.message("音乐服务未返回结果") }
+        let data = Data(String(cString: pointer).utf8)
+        MusicDLFree(pointer)
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+           let error = object["error"] { throw NativeError.message(error) }
+        return data
     }
 }
 
 actor AudioFiles {
-    struct Prepared { let url: URL; let source: String }
-    private var files: [String: Prepared] = [:]
-    private let root: URL
-    private let session: URLSession
+    struct Prepared {
+        let url: URL
+        let source: String
+        let song: Song?
+        let userAgent: String?
+        let referer: String?
+    }
+
     private let resolver: (Song, Bool) async throws -> AssetDescriptor
-    private var generation = -1
-    func beginGeneration(_ value: Int) { generation = max(generation, value) }
 
     init(resolver: @escaping (Song, Bool) async throws -> AssetDescriptor = { song, fallback in
         try await GoBridge.resolve(song, fallback: fallback)
     }) {
         self.resolver = resolver
-        root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let previousCache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("NativeAudio", isDirectory: true)
-        // Reclaim only our own abandoned preview-cache files after a restart.
-        // Library files and downloaded exports live outside this directory.
-        if let stale = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
-            for file in stale where UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil {
-                try? FileManager.default.removeItem(at: file)
+        // One-time compatibility with the old cache. Only this app's UUID
+        // files are removed; the library and user downloads have other roots.
+        Task.detached(priority: .utility) {
+            let files = try? FileManager.default.contentsOfDirectory(at: previousCache, includingPropertiesForKeys: [.isRegularFileKey])
+            for file in files ?? [] where UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil {
+                if (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                    try? FileManager.default.removeItem(at: file)
+                }
             }
         }
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 45
-        config.timeoutIntervalForResource = 180
-        // Cookies only come from the authorized resolver, never from WebView JS.
-        config.httpShouldSetCookies = false
-        config.urlCache = nil
-        session = URLSession(configuration: config)
     }
 
-    func prepare(_ song: Song, fallback: Bool = false, refreshed: Bool = false) async throws -> Prepared {
-        let key = song.key + (fallback ? ":fallback" : "")
-        if let file = files[key], FileManager.default.fileExists(atPath: file.url.path) { return file }
-        let descriptor = try await resolver(song, fallback)
-        // Decoded source files are ours; local library files must never be deleted.
-        defer { if !descriptor.temporary.isEmpty { try? FileManager.default.removeItem(atPath: descriptor.temporary) } }
+    func prepare(_ song: Song, fallback: Bool = false) async throws -> Prepared {
         try Task.checkCancellation()
-        if ["apple", "spotify"].contains(descriptor.source) {
-            guard descriptor.url.scheme == "https", descriptor.url.host != nil else {
-                throw NativeError.message("来源未提供有效的官方试听链接")
-            }
-            // Play the provider-issued preview directly. Do not persist short
-            // promotional clips or use the album duration for their timeline.
-            return Prepared(url: descriptor.url, source: descriptor.source)
-        }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let destination: URL
-        if descriptor.url.isFileURL && descriptor.temporary.isEmpty {
-            destination = descriptor.url
-        } else {
-            let staging: URL
-            if descriptor.url.isFileURL { staging = descriptor.url }
-            else {
-                guard ["http", "https"].contains(descriptor.url.scheme?.lowercased() ?? ""),
-                      !["127.0.0.1", "localhost", "::1", "[::1]"].contains(descriptor.url.host?.lowercased() ?? "") else {
-                    throw NativeError.message("拒绝依赖本机 HTTP 服务的音频地址")
-                }
-                var request = URLRequest(url: descriptor.url)
-                for (header, value) in descriptor.headers { request.setValue(value, forHTTPHeaderField: header) }
-                let (url, response) = try await session.download(for: request)
-                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                    try? FileManager.default.removeItem(at: url)
-                    if !refreshed, let http = response as? HTTPURLResponse,
-                       [401, 403, 404, 410].contains(http.statusCode) {
-                        // Signed URL may have expired. Resolve once with the
-                        // current authorized source; never reuse that URL.
-                        return try await prepare(song, fallback: fallback, refreshed: true)
-                    }
-                    throw NativeError.message("音源下载失败")
-                }
-                staging = url
-            }
-            defer { if staging != descriptor.url { try? FileManager.default.removeItem(at: staging) } }
-            try Task.checkCancellation()
-            let size = (try staging.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            guard size > 0 && size <= 512 * 1024 * 1024 else {
-                throw NativeError.message("音频为空或超过单曲 512 MB 缓存上限")
-            }
-            destination = root.appendingPathComponent(UUID().uuidString + "." + Self.audioExtension(staging, original: descriptor.url))
-            try FileManager.default.copyItem(at: staging, to: destination)
-            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-                                                 ofItemAtPath: destination.path)
-        }
-        let prepared = Prepared(url: destination, source: descriptor.source)
-        files[key] = prepared
-        return prepared
-    }
-
-    private static func audioExtension(_ file: URL, original: URL) -> String {
-        let handle = try? FileHandle(forReadingFrom: file)
-        defer { try? handle?.close() }
-        let bytes = (try? handle?.read(upToCount: 32)) ?? Data()
-        if bytes.starts(with: Data("fLaC".utf8)) { return "flac" }
-        if bytes.starts(with: Data("RIFF".utf8)) { return "wav" }
-        if bytes.starts(with: Data("OggS".utf8)) { return "ogg" }
-        if bytes.count >= 8 && bytes[4..<8] == Data("ftyp".utf8) { return "m4a" }
-        if bytes.starts(with: Data("ID3".utf8)) { return "mp3" }
-        let ext = original.pathExtension.lowercased()
-        return ["mp3", "m4a", "flac", "wav", "aac", "ogg", "aiff", "aif", "mp4"].contains(ext) ? ext : "audio"
-    }
-
-    // Bounded disk use; never remove files still held by an AVPlayerItem.
-    func prune(keeping keys: Set<String>, generation expected: Int) {
-        guard expected >= generation else { return }
-        generation = expected
-        for key in Array(files.keys) where !keys.contains(key) && !(key.hasSuffix(":fallback") && keys.contains(String(key.dropLast(":fallback".count)))) {
-            if let file = files.removeValue(forKey: key), file.url.deletingLastPathComponent() == root {
-                try? FileManager.default.removeItem(at: file.url)
-            }
-        }
+        let descriptor = try await resolver(song, fallback)
+        try Task.checkCancellation()
+        let url = descriptor.url
+        let isLocal = url.isFileURL && descriptor.temporary.isEmpty
+        let isRemote = ["https", "http"].contains(url.scheme ?? "") && url.host != nil &&
+            url.user == nil && url.password == nil
+        guard isLocal || isRemote else { throw NativeError.message("音源暂未返回可用地址") }
+        return Prepared(url: url, source: descriptor.source, song: descriptor.song,
+                        userAgent: descriptor.headers["User-Agent"], referer: descriptor.headers["Referer"])
     }
 }

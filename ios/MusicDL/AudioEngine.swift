@@ -22,6 +22,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     @Published private(set) var index = 0
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double = 0
+    @Published private(set) var lyricsSong: Song?
     @Published private(set) var isPlaying = false
     @Published private(set) var waiting = false
     var currentSong: Song? { songs.indices.contains(index) ? songs[index] : nil }
@@ -38,7 +39,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     var canUseExactLyricTiming: Bool {
         guard let item = player.currentItem, let source = itemSources[ObjectIdentifier(item)],
               let song = currentSong else { return true }
-        return !isPlayingPreview && source == song.source
+        return !isPlayingPreview && (lyricsSong?.source ?? song.source) == source
     }
     var playbackRate: Float { speed }
     var loopMode: String { loop }
@@ -50,7 +51,10 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     var activeSource: String? { player.currentItem.flatMap { itemSources[ObjectIdentifier($0)] } }
     var isPlayingPreview: Bool { activeSource == "apple" || activeSource == "spotify" }
     private var itemSources: [ObjectIdentifier: String] = [:]
+    private var itemRecordings: [ObjectIdentifier: Song] = [:]
+    private var streams: [ObjectIdentifier: MediaStream] = [:]
     private var failedFallbacks = Set<String>()
+    private var refreshedOriginals = Set<String>()
     private var revision = 0
     private var pipeline: Task<Void, Never>?
     private var wantsPlayback = false
@@ -62,14 +66,6 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     private var itemObservation: NSKeyValueObservation?
     private var notifications: [NSObjectProtocol] = []
     private var commands: [(MPRemoteCommand, Any)] = []
-    private static let liveEngines = NSHashTable<AudioEngine>.weakObjects()
-    private let ownedSessions = NSHashTable<MPNowPlayingSession>.weakObjects()
-    private var recentMetadataWrites: [TimeInterval] = []
-    private var activationEvidence = "尚无本 App 的音频激活记录"
-    private var audioSessionFailure: NSError?
-    private var audioSessionFailureOperation = ""
-    @Published private(set) var isRepairingMedia = false
-    @Published private(set) var mediaRepairReport: MediaRepairReport?
     var registeredRemoteCommandCount: Int { commands.count }
     private(set) var nowPlayingSession: MPNowPlayingSession?
     private(set) var itemMetadataUpdateCount = 0
@@ -93,7 +89,6 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     init(files: AudioFiles = AudioFiles()) {
         self.files = files
         super.init()
-        Self.liveEngines.add(self)
         installPlayerObservers()
         observe(AVAudioSession.interruptionNotification) { [weak self] in self?.interruption($0) }
         observe(AVAudioSession.routeChangeNotification) { [weak self] in self?.routeChanged($0) }
@@ -111,6 +106,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         observations.append(player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in
                 self?.publish()
+                if self?.player.timeControlStatus == .waitingToPlayAtSpecifiedRate { self?.watchRecovery() }
                 self?.recordMediaEvent("player-time-control-changed")
             }
         })
@@ -144,6 +140,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
             loop = ["all", "one", "none"].contains(request.loop ?? "") ? request.loop! : "all"
             order = request.order == "random" ? "random" : "list"
             failedFallbacks.removeAll()
+            refreshedOriginals.removeAll()
             rebuild(keepingCurrent: sameCurrent)
         case "play": play()
         case "pause": pause()
@@ -166,14 +163,9 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         do {
             try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
             try session.setActive(true)
-            audioSessionFailure = nil
             audioActivationCount += 1
-            activationEvidence = "上次激活调用成功；不是实时激活状态查询"
             recordMediaEvent("audio-activated")
         } catch {
-            audioSessionFailure = error as NSError
-            audioSessionFailureOperation = "音频配置或激活"
-            activationEvidence = "最近的音频配置或激活调用失败"
             recordMediaEvent("audio-activation-failed", extra: ["error_code": String((error as NSError).code)])
             throw error
         }
@@ -197,6 +189,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         let seconds = pendingSeek?.seconds ?? (elapsed.isFinite ? elapsed : position)
         songs[index] = song
         failedFallbacks.removeAll()
+        refreshedOriginals.removeAll()
         rebuild(keepingCurrent: false, position: seconds)
     }
 
@@ -227,6 +220,10 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
 
     func play() {
         guard !songs.isEmpty else { return }
+        if playbackError != nil, let key = currentSong?.key {
+            refreshedOriginals.remove(key)
+            failedFallbacks.remove(key)
+        }
         // Explicit intent supersedes an unmatched old interruption. Actual
         // audio-session activation is checked below when media is ready.
         interrupted = false; resumeAfterInterruption = false
@@ -302,20 +299,14 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         pause(); revision += 1; pipeline?.cancel(); preparing = false
         nowPlayingSession?.automaticallyPublishesNowPlayingInfo = false
         player.removeAllItems(); itemIndices.removeAll(); itemSources.removeAll()
+        itemRecordings.removeAll(); streams.removeAll()
         songs = []; sequence = []; index = 0; savedPosition = 0; playbackError = nil
         do {
             try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-            audioSessionFailure = nil
-            activationEvidence = "上次停用调用成功"
         } catch {
-            audioSessionFailure = error as NSError
-            audioSessionFailureOperation = "音频停用"
-            activationEvidence = "最近的音频停用调用失败"
         }
         nowPlayingSession?.nowPlayingInfoCenter.nowPlayingInfo = nil
         artworkTask?.cancel(); artwork = nil; playerArtwork = nil; artworkKey = ""
-        let token = revision
-        Task { await files.prune(keeping: [], generation: token) }
         publish()
         recordMediaEvent("audio-stopped")
     }
@@ -324,7 +315,6 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         guard !shuttingDown else { return }
         stop()
         shuttingDown = true
-        Self.liveEngines.remove(self)
         if let ticker { player.removeTimeObserver(ticker); self.ticker = nil }
         observations.removeAll(); itemObservation = nil
         for token in notifications { NotificationCenter.default.removeObserver(token) }
@@ -386,13 +376,15 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         let currentSource = current.flatMap { itemSources[ObjectIdentifier($0)] }
         for item in player.items() where item !== current { player.remove(item) }
         itemIndices = [:]; itemSources = [:]
+        itemRecordings = itemRecordings.filter { $0.key == current.map(ObjectIdentifier.init) }
+        streams = streams.filter { $0.key == current.map(ObjectIdentifier.init) }
         if let current {
             itemIndices[ObjectIdentifier(current)] = index
             itemSources[ObjectIdentifier(current)] = currentSource
         }
         sequence = current == nil && !songs.isEmpty ? [index] : []
         var cursor = index
-        for _ in 0..<2 {
+        for _ in 0..<1 {
             guard !songs.isEmpty, let next = nextIndex(after: cursor) else { break }
             sequence.append(next); cursor = next
         }
@@ -406,14 +398,10 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         let token = revision
         pipeline = Task { [weak self] in
             guard let self else { return }
-            await self.files.beginGeneration(token)
             guard self.revision == token && !Task.isCancelled else { return }
             defer {
                 if self.revision == token {
                     self.preparing = false
-                    let keep = Set(self.player.items().compactMap { self.itemIndices[ObjectIdentifier($0)] }
-                        .map { self.songs[$0].key })
-                    Task { await self.files.prune(keeping: keep, generation: token) }
                 }
             }
             var first = true
@@ -431,13 +419,17 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
                     }
                     guard self.revision == token && !Task.isCancelled else { return }
                     if prepared.source != song.source { self.failedFallbacks.insert(song.key) }
-                    let item = AVPlayerItem(url: prepared.url)
-                    self.itemIndices[ObjectIdentifier(item)] = next
-                    self.itemSources[ObjectIdentifier(item)] = prepared.source
-                    self.updateItemMetadata(item, at: next)
+                    let stream = MediaStream(prepared)
+                    let item = AVPlayerItem(asset: stream.asset)
                     guard self.player.canInsert(item, after: self.player.items().last) else {
                         throw NativeError.message("无法加入原生播放队列")
                     }
+                    let itemID = ObjectIdentifier(item)
+                    self.itemIndices[itemID] = next
+                    self.itemSources[itemID] = prepared.source
+                    self.itemRecordings[itemID] = prepared.song
+                    self.streams[itemID] = stream
+                    self.updateItemMetadata(item, at: next)
                     self.player.insert(item, after: self.player.items().last)
                     if self.nowPlayingSession?.automaticallyPublishesNowPlayingInfo == false {
                         self.nowPlayingSession?.automaticallyPublishesNowPlayingInfo = true
@@ -445,15 +437,14 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
                     if first && position > 0 { self.seek(position) }
                     self.startPreparedPlayback()
                     self.message = prepared.source == song.source
-                        ? "原生音频已缓存 · 队列就绪 \(self.player.items().count) 首"
-                        : "已自动换源：\(song.source) → \(prepared.source) · 已缓存"
+                        ? "队列已就绪" : "已准备替代音源"
                     self.publish()
                 } catch {
                     guard self.revision == token && !Task.isCancelled else { return }
-                    self.message = "\(song.name) 准备失败：\(error.localizedDescription)"
+                    self.recordMediaEvent("resolution-failed", extra: ["source": song.source])
                     // Stop at a failed item; do not silently play a different song.
                     self.sequence.removeAll()
-                    if self.player.currentItem == nil { self.fail(self.message + "；点击播放重试。") }
+                    if self.player.currentItem == nil { self.fail("暂时无法播放，请检查网络后重试，或尝试其他音源。") }
                     self.publish()
                     break
                 }
@@ -464,16 +455,21 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
 
     private func currentItemChanged() {
         itemObservation = nil
+        recoveryWatchdog?.cancel()
+        recoveryWatchdog = nil
+        let activeIDs = Set(player.items().map(ObjectIdentifier.init))
+        itemIndices = itemIndices.filter { activeIDs.contains($0.key) }
+        itemSources = itemSources.filter { activeIDs.contains($0.key) }
+        itemRecordings = itemRecordings.filter { activeIDs.contains($0.key) }
+        streams = streams.filter { activeIDs.contains($0.key) }
         guard let item = player.currentItem, let selected = itemIndices[ObjectIdentifier(item)] else { publish(); return }
+        watchRecovery()
         index = selected
         if let pending = pendingSeek, pending.item !== item {
             pendingSeek = nil; seekRevision += 1
         }
         if pendingSeek == nil { savedPosition = 0 }
         loadArtwork()
-        let activeIDs = Set(player.items().map(ObjectIdentifier.init))
-        itemIndices = itemIndices.filter { activeIDs.contains($0.key) }
-        itemSources = itemSources.filter { activeIDs.contains($0.key) }
         itemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             Task { @MainActor in
                 guard let self, item === self.player.currentItem else { return }
@@ -487,7 +483,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
             }
         }
         // A native preloaded queue bridges track boundaries even while WKWebView sleeps.
-        if !preparing && player.items().count < 3, let last = player.items().last,
+        if !preparing && player.items().count < 2, let last = player.items().last,
            let lastIndex = itemIndices[ObjectIdentifier(last)], let next = nextIndex(after: lastIndex) {
             sequence.append(next); fill()
         }
@@ -498,11 +494,19 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     private func itemFailed(_ item: AVPlayerItem) {
         guard item === player.currentItem, songs.indices.contains(index) else { return }
         let key = songs[index].key
-        guard !failedFallbacks.contains(key) else { fail("原生解码及换源均失败，请手动选择其他音源"); return }
-        failedFallbacks.insert(key)
         let position = player.currentTime().seconds
-        message = "音源不可播放，正在尝试换源"
-        rebuild(keepingCurrent: false, position: position.isFinite ? position : 0, forceFallback: true)
+        let failure = item.error as NSError?
+        recordMediaEvent("stream-failed", extra: ["source": activeSource ?? songs[index].source,
+                         "error_code": String(failure?.code ?? -1)])
+        let remote = !["local", "local-file"].contains(songs[index].source)
+        guard remote && !failedFallbacks.contains(key) else {
+            fail("暂时无法播放，请检查网络后重试，或尝试其他音源。")
+            return
+        }
+        let wasOriginal = activeSource == songs[index].source
+        let refresh = wasOriginal && refreshedOriginals.insert(key).inserted
+        if !refresh { failedFallbacks.insert(key) }
+        rebuild(keepingCurrent: false, position: position.isFinite ? position : 0, forceFallback: !refresh)
     }
 
     private func didEnd(_ note: Notification) {
@@ -523,13 +527,11 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
             recoveryWatchdog?.cancel(); recoveryWatchdog = nil
             resumeAfterInterruption = wantsPlayback
             interrupted = true; player.pause(); publish()
-            activationEvidence = "已收到系统音频中断，未主动重新激活"
             recordMediaEvent("interruption-began")
         } else {
             // An explicit play may already have superseded this interruption.
             guard interrupted else { return }
             interrupted = false
-            activationEvidence = "系统音频中断已结束，等待正常播放流程"
             let raw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             let shouldResume = AVAudioSession.InterruptionOptions(rawValue: raw).contains(.shouldResume)
             let resume = resumeAfterInterruption && wantsPlayback && shouldResume
@@ -546,8 +548,6 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
 
     private func resetMediaServices() {
         rememberPosition()
-        activationEvidence = "媒体服务已重置，原激活记录不再代表当前状态"
-        audioSessionFailure = nil
         interrupted = false; resumeAfterInterruption = false
         recreatePlayer()
         if wantsPlayback { play() }
@@ -630,7 +630,6 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         session.automaticallyPublishesNowPlayingInfo = true
         session.delegate = self
         nowPlayingSession = session
-        ownedSessions.add(session)
         sessionID = UUID().uuidString
         configureRemoteCommands(session.remoteCommandCenter)
         recordMediaEvent("session-created")
@@ -746,10 +745,6 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         guard item.nowPlayingInfo.map({ $0 as NSDictionary })?.isEqual(information as NSDictionary) != true else { return }
         item.nowPlayingInfo = information
         itemMetadataUpdateCount += 1
-        let now = ProcessInfo.processInfo.systemUptime
-        recentMetadataWrites.removeAll { now - $0 > 10 }
-        recentMetadataWrites.append(now)
-        if recentMetadataWrites.count > 128 { recentMetadataWrites.removeFirst(recentMetadataWrites.count - 128) }
     }
 
     private func itemMetadata(_ item: AVPlayerItem, at selected: Int) -> [String: Any]? {
@@ -777,24 +772,31 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         // currentItemChanged, so read track identity from the same player item
         // as its timing instead of briefly publishing the previous track.
         if let item = player.currentItem, let selected = itemIndices[ObjectIdentifier(item)] {
-            index = selected
+            if index != selected { index = selected }
         }
+        let recording = player.currentItem.flatMap { itemRecordings[ObjectIdentifier($0)] } ?? currentSong
+        if lyricsSong != recording { lyricsSong = recording }
         if currentSong?.key != artworkKey { loadArtwork() }
         let elapsed = player.currentTime().seconds
         let duration = player.currentItem?.duration.seconds ?? 0
         let position = elapsed.isFinite ? max(0, elapsed) : savedPosition
         let length = duration.isFinite ? max(0, duration) : 0
         let playing = player.timeControlStatus == .playing
-        self.position = position; self.duration = length; self.isPlaying = playing
-        self.waiting = wantsPlayback && !playing && !interrupted
-        if songs.isEmpty { playbackState = .idle }
-        else if playbackError != nil { playbackState = .error }
-        else if interrupted { playbackState = .interrupted }
-        else if playing { playbackState = .playing; recoveryAttempts = 0 }
-        else if recoveryAttempts > 0 { playbackState = .recovering }
-        else if player.currentItem == nil && preparing { playbackState = .preparing }
-        else if wantsPlayback { playbackState = .buffering }
-        else { playbackState = player.currentItem?.status == .readyToPlay ? .paused : .ready }
+        if self.position != position { self.position = position }
+        if self.duration != length { self.duration = length }
+        if self.isPlaying != playing { self.isPlaying = playing }
+        let waiting = wantsPlayback && !playing && !interrupted
+        if self.waiting != waiting { self.waiting = waiting }
+        let nextState: PlaybackState
+        if songs.isEmpty { nextState = .idle }
+        else if playbackError != nil { nextState = .error }
+        else if interrupted { nextState = .interrupted }
+        else if playing { nextState = .playing; recoveryAttempts = 0 }
+        else if recoveryAttempts > 0 { nextState = .recovering }
+        else if player.currentItem == nil && preparing { nextState = .preparing }
+        else if wantsPlayback { nextState = .buffering }
+        else { nextState = player.currentItem?.status == .readyToPlay ? .paused : .ready }
+        if playbackState != nextState { playbackState = nextState }
         for item in player.items() {
             if let selected = itemIndices[ObjectIdentifier(item)] { updateItemMetadata(item, at: selected) }
         }
@@ -808,211 +810,5 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         }
         if let current = player.currentItem { state["activeSource"] = itemSources[ObjectIdentifier(current)] }
         stateDidChange?(state)
-    }
-}
-
-extension AudioEngine {
-    /// An explicit, bounded reconciliation. Never calls play/pause/seek,
-    /// setActive, removePlayer, or rebuild, including on the error paths.
-    @discardableResult
-    func detectAndRepairMediaState() async -> MediaRepairReport {
-        var report = MediaRepairReport()
-        guard !isRepairingMedia else {
-            report.errors = ["已有检测正在进行，请等待完成后重新检测。"]
-            return report
-        }
-        isRepairingMedia = true
-        recordMediaEvent("repair-started")
-        defer {
-            mediaRepairReport = report
-            isRepairingMedia = false
-            recordMediaEvent(report.errors.isEmpty ? "repair-completed" : "repair-failed", extra: [
-                "findings": String(report.findings.count), "repairs": String(report.repairs.count),
-                "errors": String(report.errors.count)
-            ])
-        }
-        func check(_ id: String, _ title: String, _ detail: String, _ status: MediaRepairCheck.Status = .normal) {
-            report.checks.append(MediaRepairCheck(id: id, title: title, detail: detail, status: status))
-            recordMediaEvent("repair-check", extra: ["check": id, "result": String(describing: status)])
-        }
-        func repaired(_ code: String, _ detail: String) {
-            report.repairs.append(detail)
-            recordMediaEvent("repair-action", extra: ["action": code])
-        }
-        guard !shuttingDown else {
-            report.errors.append("播放引擎已关闭，无法同步。请重新进入 App 后检测。")
-            return report
-        }
-        let audioSession = AVAudioSession.sharedInstance()
-        let configured = audioSession.category == .playback && audioSession.mode == .default
-            && audioSession.routeSharingPolicy == .longFormAudio
-            && !audioSession.categoryOptions.contains(.mixWithOthers)
-        let notConfiguredYet = audioActivationCount == 0 && player.rate == 0 && audioSessionFailure == nil
-        if !configured && !notConfiguredYet {
-            report.findings.append("音频配置偏离本 App 的后台媒体播放配置。为避免切换音频线路或中断歌曲，本次保留现状；下次手动播放会应用正常配置。")
-        }
-        check("audio-session", "音频配置与激活记录",
-              notConfiguredYet ? "尚未开始实际音频播放，按原流程在就绪时配置与激活。" :
-                "\(configured ? "后台媒体播放配置符合预期" : "配置偏离预期，未强行改动")；\(activationEvidence)。输出线路数：\(audioSession.currentRoute.outputs.count)。",
-              (configured || notConfiguredYet) && audioSessionFailure == nil ? .normal : .attention)
-        if let failure = audioSessionFailure {
-            report.errors.append("最近的\(audioSessionFailureOperation)调用失败：\(failure.localizedDescription)（\(failure.domain)，\(failure.code)）。本次没有强行激活或停用，请通过正常播放入口重试后重新检测。")
-        }
-        if interrupted { report.findings.append("当前处于系统音频中断；没有自动抢占音频或恢复播放。") }
-        let engineFailed = player.status == .failed || player.currentItem?.status == .failed || playbackError != nil
-        check("engine", "播放引擎与音频中断",
-              "播放器：\(engineFailed ? "错误" : player.currentItem == nil ? "暂无播放项" : player.currentItem?.status == .readyToPlay ? "媒体就绪" : "媒体准备中")；\(interrupted ? "中断中" : "未记录到进行中的中断")。",
-              interrupted || engineFailed ? .attention : .normal)
-        if engineFailed {
-            let detail = player.currentItem?.error?.localizedDescription ?? player.error?.localizedDescription ?? playbackError ?? "系统未提供错误详情"
-            report.errors.append("播放引擎报告错误：\(detail)。本次没有替换播放器，请使用播放器的重试入口。")
-            let nativeError = (player.currentItem?.error ?? player.error) as NSError?
-            recordMediaEvent("repair-engine-error", extra: ["error_code": String(nativeError?.code ?? -1)])
-        }
-
-        if nowPlayingSession == nil {
-            report.findings.append("当前播放器缺少媒体会话。")
-            installNowPlayingSession() // Same player, same items and timebase.
-            repaired("missing-session", "已将媒体会话重新绑定现有播放器，保留播放进度与队列。")
-        }
-        guard let session = nowPlayingSession else {
-            report.errors.append("未能建立媒体会话，请重新检测。")
-            return report
-        }
-        let engineCount = Self.liveEngines.allObjects.filter { !$0.shuttingDown }.count
-        if engineCount > 1 { report.findings.append("App 内存在\(engineCount)个存活播放引擎；无法确认其他引擎的用途，未自动停止或清理。") }
-        let playerBindingValid = session.players.count == 1 && session.players.first === player
-        if !playerBindingValid { report.errors.append("媒体会话关联的播放器数量或身份异常；为避免中断播放，未移除或重建播放器。") }
-        for old in ownedSessions.allObjects where old !== session {
-            // Only previously owned, retired sessions with no active player.
-            // Never touch the current player or another live engine's session.
-            guard old.players.allSatisfy({ $0 !== player && $0.rate == 0 }),
-                  old.automaticallyPublishesNowPlayingInfo || old.nowPlayingInfoCenter.nowPlayingInfo != nil else { continue }
-            old.automaticallyPublishesNowPlayingInfo = false
-            old.nowPlayingInfoCenter.nowPlayingInfo = nil
-            report.findings.append("发现本引擎已退休且未播放的旧媒体会话仍在发布信息。")
-            repaired("retired-session", "已关闭本引擎闲置旧会话的信息发布，未移除播放器或停止其他音频。")
-        }
-        check("sessions", "媒体会话与活动范围",
-              "本 App 存活引擎\(engineCount)个；当前会话关联播放器\(session.players.count)个。当前版本未接入 Live Activity。",
-              engineCount == 1 && playerBindingValid ? .normal : .attention)
-
-        let expectedCommands = remoteCommands(session.remoteCommandCenter)
-        let ids = commands.map { ObjectIdentifier($0.0) }
-        if ids.count != expectedCommands.count || Set(ids) != Set(expectedCommands.map(ObjectIdentifier.init)) {
-            report.findings.append("本 App 持有的远程控制注册有缺失、重复或中心不匹配。")
-            configureRemoteCommands(session.remoteCommandCenter)
-            repaired("remote-registration", "已按持有的注册令牌重新绑定六项远程指令，未移除未知处理器。")
-        }
-        let enableCommands = player.currentItem != nil
-        if expectedCommands.contains(where: { $0.isEnabled != enableCommands }) {
-            report.findings.append("远程控制的启用状态与真实播放项不一致。")
-            expectedCommands.forEach { $0.isEnabled = enableCommands }
-            repaired("remote-enabled", "已按真实播放项同步播放、暂停、切歌与进度控制的启用状态。")
-        }
-        check("commands", "远程控制注册", "本 App 持有\(commands.count)项注册，每个指令一个令牌；\(enableCommands ? "已启用" : "无实际播放项，保持禁用")。不代表可枚举系统内部处理器。")
-
-        let originalPlayer = player
-        let originalItem = player.currentItem
-        let originalSongs = songs
-        let originalRevision = revision, originalSeek = seekRevision
-        let originalIntent = wantsPlayback, originalInterruption = interrupted
-        let originalRate = player.rate, originalSpeed = speed
-        let originalActivations = audioActivationCount
-        let startTime = player.currentTime().seconds
-        func unchanged() -> Bool {
-            player === originalPlayer && player.currentItem === originalItem && nowPlayingSession === session
-                && songs == originalSongs && revision == originalRevision && seekRevision == originalSeek
-                && wantsPlayback == originalIntent && interrupted == originalInterruption && speed == originalSpeed
-                && player.rate == originalRate && audioActivationCount == originalActivations
-        }
-
-        let writesBefore = itemMetadataUpdateCount
-        for item in player.items() {
-            guard let selected = itemIndices[ObjectIdentifier(item)], let expected = itemMetadata(item, at: selected) else {
-                report.errors.append("播放项与歌曲队列的对应关系缺失；未猜测或覆盖曲目信息。")
-                continue
-            }
-            let differences = MediaMetadataInspection.staticDifferences(actual: item.nowPlayingInfo, expected: expected)
-            if !differences.isEmpty {
-                report.findings.append("真实播放项的媒体信息不一致：" + differences.joined(separator: "、") + "。")
-                updateItemMetadata(item, at: selected)
-            }
-        }
-        if itemMetadataUpdateCount > writesBefore { repaired("item-metadata", "已从真实播放项对应的歌曲恢复静态媒体信息，包含当前项及已预加载项。") }
-        if player.currentItem == nil && songs.isEmpty && !preparing && !wantsPlayback,
-           session.nowPlayingInfoCenter.nowPlayingInfo != nil {
-            report.findings.append("队列为空且没有播放意图，当前会话仍留有媒体信息。")
-            session.automaticallyPublishesNowPlayingInfo = false
-            session.nowPlayingInfoCenter.nowPlayingInfo = nil
-            repaired("idle-metadata", "已清除本 App 空闲会话的残留媒体信息，未修改任何歌曲或队列。")
-        }
-        if player.currentItem != nil && !session.automaticallyPublishesNowPlayingInfo {
-            report.findings.append("真实播放项存在，但系统自动发布被关闭。")
-            session.automaticallyPublishesNowPlayingInfo = true
-            repaired("automatic-publishing", "已恢复当前媒体会话的原生自动发布。")
-        }
-
-        if let item = player.currentItem, item.status == .readyToPlay,
-           let selected = itemIndices[ObjectIdentifier(item)], let expected = itemMetadata(item, at: selected),
-           pendingSeek == nil, !interrupted, playerBindingValid {
-            func differences() -> [String] {
-                MediaMetadataInspection.systemDifferences(actual: session.nowPlayingInfoCenter.nowPlayingInfo,
-                    expected: expected, duration: item.duration.seconds, elapsed: player.currentTime().seconds,
-                    rate: player.rate, checkPausedPosition: player.rate == 0)
-            }
-            let drift = differences()
-            if !drift.isEmpty {
-                report.findings.append("系统媒体信息与真实播放器有偏差：" + drift.joined(separator: "、") + "。")
-                // One explicit reconciliation, retaining automatic publishing.
-                // No nil clearing, mode toggle, pause, seek or audio activation.
-                var information = expected
-                let previous = session.nowPlayingInfoCenter.nowPlayingInfo
-                if information[MPMediaItemPropertyArtwork] == nil,
-                   previous?[MPNowPlayingInfoPropertyExternalContentIdentifier] as? String == expected[MPNowPlayingInfoPropertyExternalContentIdentifier] as? String,
-                   let existingCover = previous?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork {
-                    information[MPMediaItemPropertyArtwork] = existingCover
-                }
-                let elapsed = player.currentTime().seconds, length = item.duration.seconds
-                if elapsed.isFinite { information[MPNowPlayingInfoPropertyElapsedPlaybackTime] = max(0, elapsed) }
-                if length.isFinite && length > 0 { information[MPMediaItemPropertyPlaybackDuration] = length }
-                information[MPNowPlayingInfoPropertyPlaybackRate] = player.rate
-                session.nowPlayingInfoCenter.nowPlayingInfo = information
-                repaired("system-snapshot", "已向当前会话重新发布真实歌曲、封面、时长、进度基准及\(player.rate == 0 ? "暂停零速率" : "实际播放速率")，保留原生自动更新。")
-                // Read-back is bounded, not an animation delay. Abort stale
-                // work if a user command, track transition or interruption wins.
-                for _ in 0..<8 {
-                    if !unchanged() || differences().isEmpty { break }
-                    do { try await Task.sleep(nanoseconds: 50_000_000) }
-                    catch { report.errors.append("检测被取消，请重新检测。"); break }
-                }
-                if unchanged() && !differences().isEmpty {
-                    report.errors.append("系统媒体信息回读仍不一致：" + differences().joined(separator: "、") + "。请重新检测；本次没有重启播放器。")
-                    recordMediaEvent("repair-readback-failed")
-                }
-            }
-            check("now-playing", "歌曲、封面与播放时间",
-                  "已核对当前会话信息；真实进度\(Int(max(0, player.currentTime().seconds.isFinite ? player.currentTime().seconds : 0)))秒，实际速率\(player.rate)。播放中系统按进度基准推算，不将基准与当前时间的差值误判为异常。",
-                  unchanged() && differences().isEmpty ? .normal : .attention)
-            if expected[MPMediaItemPropertyArtwork] == nil && !(currentSong?.cover.isEmpty ?? true) {
-                report.limitations.append("当前封面尚未取得可用图像，无法核对图像内容；没有清除缓存或强制重新下载，请加载完成后重新检测。")
-            }
-        } else {
-            check("now-playing", "歌曲、封面与播放时间", "尚无就绪项、正在定位或处于音频中断，未向系统发布猜测进度；可在状态稳定后重新检测。", .unavailable)
-        }
-        let now = ProcessInfo.processInfo.systemUptime
-        let recentWrites = recentMetadataWrites.filter { now - $0 <= 10 }.count
-        check("updates", "媒体信息更新频率", "近10秒静态播放项写入\(recentWrites)次；正常刷新按内容去重，进度交由系统推算。频繁切歌或队列调整也会产生合法写入。",
-              recentWrites > 30 ? .attention : .normal)
-        if recentWrites > 30 { report.findings.append("近期静态媒体信息更新较多；无法确认是异常循环，保留用户操作与正常切歌，未关闭更新。") }
-        let endTime = player.currentTime().seconds
-        let positionPreserved = !startTime.isFinite || !endTime.isFinite || endTime >= startTime - 0.1
-        if !unchanged() || !positionPreserved {
-            report.errors.append("检测期间播放项、进度或用户播放意图发生变化，无法完成同一状态的核验。请在状态稳定后重新检测。")
-            recordMediaEvent("repair-context-changed")
-        }
-        check("continuity", "播放保持", "本次未停止、跳转或重建播放器，未更改队列，也未调用音频激活或停用。",
-              unchanged() && positionPreserved ? .normal : .attention)
-        return report
     }
 }

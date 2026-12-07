@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    tags: ['ios-*']
+    tags: ['ios-v*']
     paths: ['ios/**', 'internal/**', 'core/**', 'go.mod', 'go.sum', '.github/workflows/ios-native.yml']
   pull_request:
     paths: ['ios/**', 'internal/**', 'core/**', 'go.mod', 'go.sum', '.github/workflows/ios-native.yml']
@@ -54,8 +54,8 @@ jobs:
         with:
           name: Unora-unsigned
           path: |
-            Unora.ipa
-            Unora.ipa.sha256
+            Unora-v*-Build*.ipa
+            Unora-v*-Build*.ipa.sha256
             Unora-verification.json
             Unora-source.txt
             Unora-LICENSE.txt
@@ -66,6 +66,7 @@ jobs:
             docs/ios-native-design.md
             docs/ios-native-feature-matrix.md
             PROJECT_STATUS.md
+            CHANGELOG.md
           retention-days: 30
           compression-level: 0
       - name: Build Go library for simulator
@@ -113,11 +114,14 @@ jobs:
           compression-level: 0
 
   release:
-    if: startsWith(github.ref, 'refs/tags/ios-')
+    if: startsWith(github.ref, 'refs/tags/ios-v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    concurrency:
+      group: unora-ios-stable-release
+      cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v5
         with:
@@ -128,8 +132,51 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         working-directory: package
         run: |
-          sha256sum -c Unora.ipa.sha256
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Unora · ${GITHUB_REF_NAME#ios-}" \
-            --notes "Unsigned iOS build for personal signing. Matching source, SHA-256 and third-party license texts are attached. See PROJECT_STATUS.md for device acceptance." \
-            Unora.ipa Unora.ipa.sha256 Unora-source.zip Unora-source.txt Unora-verification.json Unora-LICENSE.txt Unora-ThirdPartyNotices.txt
+          set -euo pipefail
+          version="$(jq -r .version Unora-verification.json)"
+          build="$(jq -r .build Unora-verification.json)"
+          digest="$(jq -r .sha256 Unora-verification.json)"
+          ipa="Unora-v${version}-Build${build}.ipa"
+          [[ "$GITHUB_REF_NAME" == "ios-v$version" && "$(cat Unora-source.txt)" == "$GITHUB_SHA" ]]
+          [[ "$(jq -r .source_revision Unora-verification.json)" == "$GITHUB_SHA" ]]
+          [[ "$(jq -r .bundle_id Unora-verification.json)" == 'com.guohuiyuan.musicdl.nativedesign' ]]
+          sha256sum -c "$ipa.sha256"
+          [[ "$(sha256sum "$ipa" | cut -d' ' -f1)" == "$digest" ]]
+          unzip -tq "$ipa"
+          unzip -tq Unora-source.zip
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" > releases.json
+          python3 - "$build" "$version" <<'PY'
+          import json, re, sys
+          build, version = int(sys.argv[1]), tuple(map(int, sys.argv[2].split('.')))
+          history = open('releases.json').read().strip()
+          decoder = json.JSONDecoder()
+          while history:
+              releases, consumed = decoder.raw_decode(history)
+              history = history[consumed:].lstrip()
+              for release in releases:
+                  if release['draft'] or release['prerelease']:
+                      continue
+                  tag = release['tag_name']
+                  if (legacy := re.fullmatch(r'build-(\d+)', tag)):
+                      assert int(legacy[1]) < build, tag
+                  if (stable := re.fullmatch(r'ios-v(\d+)\.(\d+)\.(\d+)', tag)):
+                      assert tuple(map(int, stable.groups())) < version, tag
+                      builds = [int(m[1]) for asset in release['assets']
+                                if (m := re.fullmatch(r'Unora-v[\d.]+-Build(\d+)\.ipa', asset['name']))]
+                      assert builds and max(builds) < build, tag
+          PY
+          {
+            printf '版本 %s · Build %s\n\n发布日期 %s（北京时间）\n\n' "$version" "$build" "$(TZ=Asia/Shanghai date +%F)"
+            awk -v heading="## Unora $version" '$0 == heading { found=1; next } found && /^## / { exit } found { print }' CHANGELOG.md
+            printf '\n**IPA** `%s`\n\n**SHA-256** `%s`\n\n' "$ipa" "$digest"
+            printf '[构建与测试](%s/%s/actions/runs/%s) · [对应源码](%s/%s/tree/%s)\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          } > release-notes.md
+          grep -Fq '系统兼容性' release-notes.md
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Unora v$version · Build $build" --notes-file release-notes.md \
+            "$ipa" "$ipa.sha256" Unora-source.zip Unora-source.txt Unora-verification.json Unora-LICENSE.txt Unora-ThirdPartyNotices.txt
+          gh api "repos/$GITHUB_REPOSITORY/releases" > uploaded.json
+          jq -e --arg tag "$GITHUB_REF_NAME" --arg ipa "$ipa" --arg digest "sha256:$digest" \
+            '.[] | select(.tag_name == $tag and .draft) | .assets | length == 7 and any(.name == $ipa and .state == "uploaded" and .digest == $digest)' uploaded.json
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest

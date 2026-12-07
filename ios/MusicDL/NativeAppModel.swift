@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import Combine
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -11,17 +12,29 @@ final class AppModel: ObservableObject {
     @Published var error: String?
     @Published var toast: String?
     @Published var showPlayer = false
-    @Published var selectedTab = 0
+    @Published var selectedTab: Int {
+        didSet {
+            if (0..<4).contains(selectedTab) { navigationDefaults?.set(selectedTab, forKey: Self.tabKey) }
+        }
+    }
+    @Published private(set) var hasPlayer = false
+    private static let tabKey = "unora.navigation.selectedTab"
+    private let navigationDefaults: UserDefaults?
+    private var queueObservation: AnyCancellable?
     private var starting = false
     private var ai: NativeAIConnection?
-    private var restorePlayerOnForeground = false
     #if DEBUG
     let isUITesting = ProcessInfo.processInfo.arguments.contains("--ui-testing")
     #else
     let isUITesting = false
     #endif
 
-    init(audio: AudioEngine? = nil) {
+    init(audio: AudioEngine? = nil, navigationDefaults: UserDefaults = .standard) {
+        let uiTesting = ProcessInfo.processInfo.arguments.contains("--ui-testing")
+        let storesNavigation = !uiTesting || ProcessInfo.processInfo.arguments.contains("--ui-restore-tab")
+        self.navigationDefaults = storesNavigation ? navigationDefaults : nil
+        let saved = storesNavigation ? navigationDefaults.integer(forKey: Self.tabKey) : 0
+        selectedTab = (0..<4).contains(saved) ? saved : 0
         if let audio { self.audio = audio }
         else if isUITesting {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("musicdl-ui-fixture.wav")
@@ -37,6 +50,9 @@ final class AppModel: ObservableObject {
                 AssetDescriptor(url: url, headers: [:], temporary: "", source: song.source, id: song.id)
             })
         } else { self.audio = AudioEngine() }
+        queueObservation = self.audio.$songs.map { !$0.isEmpty }.removeDuplicates().sink { [weak self] in
+            self?.hasPlayer = $0
+        }
     }
 
     func start() async {
@@ -115,30 +131,24 @@ final class AppModel: ObservableObject {
         do {
             _ = try await service.connect(root: root.path)
             ai?.stop(); ai?.start()
-        } catch { notify("本地功能暂时不可用，请稍后重新打开 App 重试；已缓存音频仍可播放。") }
+        } catch { notify("本地功能暂时不可用，请稍后重新打开 App 重试。") }
     }
 
     func sceneEnteredBackground() {
-        restorePlayerOnForeground = audio.currentSong != nil
         audio.recordMediaEvent("scene-background")
     }
 
     func sceneBecameActive() {
         audio.recordMediaEvent("scene-active")
-        defer { restorePlayerOnForeground = false }
-        // Legacy MediaPlayer does not identify whether activation came from
-        // Now Playing or the app icon. Use the same playback destination for
-        // a genuine background return, never for Control Center's inactive phase.
-        if isReady && restorePlayerOnForeground && audio.currentSong != nil && !showPlayer {
-            // The system already animates the app's return from Now Playing.
-            // Restore its destination without a second mini-player zoom/sheet
-            // animation competing with that transition.
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { showPlayer = true }
-            audio.recordMediaEvent("player-restored")
+    }
+
+    func openURL(_ url: URL) async {
+        if url.scheme?.lowercased() == "unora", url.host?.lowercased() == "now-playing",
+           url.path.isEmpty, url.query == nil, url.port == nil, url.user == nil {
+            if isReady && hasPlayer { showPlayer = true }
+            return
         }
-        // Navigation must not recreate the player, seek, or resume paused audio.
+        await accounts.handleAppleCallback(url)
     }
 }
 

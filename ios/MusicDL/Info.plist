@@ -6,7 +6,7 @@
   <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
   <key>CFBundleName</key><string>Unora</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
   <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
   <key>NSAppleMusicUsageDescription</key><string>Unora 需要你的允许来访问 Apple Music，验证可用音乐服务和订阅能力。</string>
   <key>UnoraSourceRevision</key><string>$(UNORA_SOURCE_REVISION)</string>
@@ -18,6 +18,9 @@
   </dict><dict>
     <key>CFBundleURLName</key><string>Apple Music browser return</string>
     <key>CFBundleURLSchemes</key><array><string>com.guohuiyuan.musicdl.apple-login</string></array>
+  </dict><dict>
+    <key>CFBundleURLName</key><string>Unora Now Playing</string>
+    <key>CFBundleURLSchemes</key><array><string>unora</string></array>
   </dict></array>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>UILaunchScreen</key><dict/>
@@ -27,8 +30,8 @@
   <key>LSSupportsOpeningDocumentsInPlace</key><true/>
   <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
   <key>NSAppTransportSecurity</key><dict>
-    <!-- Some original authorized providers return HTTP audio. URLSession
-         downloads those bytes; AVPlayer only reads sandbox files. -->
+    <!-- Some authorized providers return HTTP streams. AVFoundation and the
+         progressively loaded ranges preserve compatibility with those URLs. -->
     <key>NSAllowsArbitraryLoads</key><true/>
   </dict>
 </dict></plist>

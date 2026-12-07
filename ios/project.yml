@@ -8,7 +8,8 @@ settings:
     SWIFT_VERSION: '5.0'
     CODE_SIGNING_ALLOWED: NO
     ENABLE_BITCODE: NO
-    CURRENT_PROJECT_VERSION: 101
+    MARKETING_VERSION: '1.1.0'
+    CURRENT_PROJECT_VERSION: 112
     "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": '$(PROJECT_DIR)/build/device'
     "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": '$(PROJECT_DIR)/build/simulator'
 targets:

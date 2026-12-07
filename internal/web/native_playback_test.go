@@ -1,6 +1,18 @@
 package web
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/guohuiyuan/go-music-dl/core"
+	"github.com/guohuiyuan/music-lib/model"
+)
 
 func TestDecodeNativeSongExtra(t *testing.T) {
 	for _, raw := range []string{
@@ -39,5 +51,90 @@ func TestNativePlaybackRejectsLocalTraversal(t *testing.T) {
 	// Local IDs must go through the original library's path validation.
 	if _, err := NativePlaybackAsset(`{"id":"Li4vc2VjcmV0Lm1wMw","source":"local"}`, false); err == nil {
 		t.Fatal("accepted local path traversal")
+	}
+}
+
+func TestGarethGlassRecordingIdentity(t *testing.T) {
+	studio := model.Song{ID: "6769327013", Source: "apple", Name: "玻璃", Artist: "Gareth.T",
+		Album: "玻璃 - Single", Duration: 185, Extra: map[string]string{"isrc": "HKI492650215"}}
+	for _, test := range []struct {
+		label, title, artist, album, isrc, mbid string
+		duration                                int
+		want                                    bool
+	}{
+		{"compatible catalog", "玻璃", "GARETH．T", "玻璃", "", "", 185, true},
+		{"demo", "玻璃 (Demo)", "Gareth.T", "玻璃", "", "", 185, false},
+		{"live", "玻璃", "Gareth.T", "现场演唱会", "", "", 185, false},
+		{"cover", "玻璃", "Other Artist", "玻璃", "", "", 185, false},
+		{"different language", "玻璃（国语版）", "Gareth.T", "玻璃", "", "", 185, false},
+		{"distinct ISRC", "玻璃", "Gareth.T", "玻璃", "HKI492650216", "", 185, false},
+		{"same ISRC localized", "Glass", "Gareth Tong", "Glass", "hk-i49-26-50215", "", 185, true},
+		{"missing duration", "玻璃", "Gareth.T", "玻璃", "", "", 0, false},
+	} {
+		t.Run(test.label, func(t *testing.T) {
+			candidate := model.Song{Name: test.title, Artist: test.artist, Album: test.album, Duration: test.duration,
+				Extra: map[string]string{"isrc": test.isrc, "mb_recording_id": test.mbid}}
+			if got := sameAutomaticRecording(studio, candidate); got != test.want {
+				t.Fatalf("match = %t, want %t", got, test.want)
+			}
+		})
+	}
+	studio.Extra = map[string]string{"mb_recording_id": "12345678-1234-1234-1234-123456789abc"}
+	candidate := model.Song{Name: "Glass", Artist: "Gareth Tong", Duration: 185, Extra: studio.Extra}
+	if got := scoreRecording(identifyRecording(studio), identifyRecording(candidate)); got != 1.3 {
+		t.Fatalf("recording ID score = %v", got)
+	}
+}
+
+type playbackTestTransport func(*http.Request) (*http.Response, error)
+
+func (f playbackTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestGlassFallbackUsesActualAudioAndReturnsResolvedRecording(t *testing.T) {
+	previousSearch, previousResolve, previousHTTP := nativeSwitchSearch, nativePreparePlaybackSource, nativeSwitchHTTP
+	t.Cleanup(func() {
+		nativeSwitchSearch, nativePreparePlaybackSource, nativeSwitchHTTP = previousSearch, previousResolve, previousHTTP
+	})
+	original := model.Song{ID: "glass-regression", Source: "netease", Name: "玻璃", Artist: "Gareth.T", Album: "玻璃", Duration: 185}
+	nativeSwitchSearch = func(source string) core.SearchFunc {
+		return func(query string) ([]model.Song, error) {
+			switch source {
+			case "kugou":
+				candidate := original
+				candidate.ID = "glass-kugou-fixture"
+				return []model.Song{candidate}, nil
+			case "apple":
+				candidate := original
+				candidate.ID = "6769327013"
+				return []model.Song{candidate}, nil
+			}
+			return nil, nil
+		}
+	}
+	var calls atomic.Int32
+	nativePreparePlaybackSource = func(song *model.Song) (string, string, error) {
+		calls.Add(1)
+		switch song.Source {
+		case "kugou":
+			return "https://audio.example.invalid/denied", "", nil
+		case "apple":
+			return "https://audio.example.invalid/preview", "", nil
+		}
+		return "", "", errors.New("unavailable")
+	}
+	nativeSwitchHTTP = &http.Client{Transport: playbackTestTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Header.Get("Range") != "bytes=0-511" || req.Header.Get("Cookie") != "" {
+			t.Error("unexpected playback request headers")
+		}
+		if req.URL.Path == "/denied" {
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("<html>Denied</html>"))}, nil
+		}
+		return &http.Response{StatusCode: 206, Body: io.NopCloser(strings.NewReader("ID3 audio fixture"))}, nil
+	})}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	got, err := resolveNativeFallback(ctx, original)
+	if err != nil || got.Source != "apple" || got.Song.ID != "6769327013" || calls.Load() != 2 {
+		t.Fatalf("resolved=%+v calls=%d error=%v", got, calls.Load(), err)
 	}
 }

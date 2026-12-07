@@ -16,23 +16,19 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertFalse(engine.isPlaying)
     }
 
-    func testOldQueueCleanupCannotEvictNewQueueAudioCache() async throws {
+    func testPreparingStreamDoesNotDownloadAndPreservesLocalFile() async throws {
         let url = try fixture()
         defer { try? FileManager.default.removeItem(at: url) }
-        var resolves = 0
-        let files = AudioFiles { song, _ in
-            resolves += 1
-            return AssetDescriptor(url: url, headers: [:], temporary: "", source: song.source, id: song.id)
+        let stream = try XCTUnwrap(URL(string: "https://media.example.invalid/song.mp3"))
+        let files = AudioFiles { song, fallback in
+            AssetDescriptor(url: fallback ? url : stream, headers: [:], temporary: "", source: song.source, id: song.id)
         }
         let song = songs(1)[0]
-        await files.beginGeneration(10)
-        _ = try await files.prepare(song)
-        await files.prune(keeping: [], generation: 9)
-        _ = try await files.prepare(song)
-        XCTAssertEqual(resolves, 1)
-        await files.prune(keeping: [], generation: 10)
-        _ = try await files.prepare(song)
-        XCTAssertEqual(resolves, 2)
+        let remote = try await files.prepare(song)
+        XCTAssertEqual(remote.url, stream)
+        XCTAssertFalse(remote.url.isFileURL)
+        let local = try await files.prepare(song, fallback: true)
+        XCTAssertEqual(local.url, url)
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
     }
 

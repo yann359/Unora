@@ -15,7 +15,7 @@ struct MusicDLApp: App {
                     ShortcutPlayback.engine = model.audio
                     await model.start()
                 }
-                .onOpenURL { url in Task { await model.accounts.handleAppleCallback(url) } }
+                .onOpenURL { url in Task { await model.openURL(url) } }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                     if let url = activity.webpageURL { Task { await model.accounts.handleAppleCallback(url) } }
                 }
@@ -26,7 +26,6 @@ struct MusicDLApp: App {
 struct NativeRoot: View {
     @Environment(\.scenePhase) private var phase
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var audio: AudioEngine
     @Environment(\.colorScheme) private var scheme
     @EnvironmentObject private var appearance: AppearanceSettings
     @Environment(\.musicAccent) private var accent
@@ -36,7 +35,7 @@ struct NativeRoot: View {
         Group {
             if model.isReady {
                 if #available(iOS 26.1, *) {
-                    tabs.tabViewBottomAccessory(isEnabled: audio.currentSong != nil) {
+                    tabs.tabViewBottomAccessory(isEnabled: model.hasPlayer) {
                         MiniPlayer().matchedTransitionSource(id: "player", in: playerTransition)
                     }.tabBarMinimizeBehavior(.never)
                 } else {
@@ -57,7 +56,7 @@ struct NativeRoot: View {
         }
         .background(MusicDesign.canvas(scheme))
         .onChange(of: phase) { _, value in
-            if value == .inactive { audio.recordMediaEvent("scene-inactive") }
+            if value == .inactive { model.audio.recordMediaEvent("scene-inactive") }
             if value == .background { model.sceneEnteredBackground() }
             if value == .active {
                 model.sceneBecameActive()
@@ -105,7 +104,7 @@ struct NativeRoot: View {
             stack
         } else {
             stack.safeAreaInset(edge: .bottom, spacing: 0) {
-                if audio.currentSong != nil {
+                if model.hasPlayer {
                     MiniPlayer().matchedTransitionSource(id: "player", in: playerTransition)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(MusicDesign.canvas(scheme))

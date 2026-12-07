@@ -6,7 +6,7 @@
 
 An independently maintained, open-source music client for iPhone. Explore playlists returned by music providers, search for songs, albums and playlists, and collect music from several sources in your own library.
 
-[中文](README.md) · [Releases](https://github.com/yann359/Unora/releases) · [Project status](PROJECT_STATUS.md)
+[中文](README.md) · [Latest stable download](https://github.com/yann359/Unora/releases/latest) · [Release history](https://github.com/yann359/Unora/releases) · [Project status](PROJECT_STATUS.md)
 
 ## Screenshots
 
@@ -21,7 +21,7 @@ Unora 1.0.0 · Build 102 on an iPhone 17 Pro Max simulator. See the [simulator r
 
 ## Install
 
-Download `Unora.ipa` from a release, verify its SHA-256 and use SideStore or a compatible personal-signing tool to sign and install it. Back up your library before upgrading and use the same signing identity as the previous install. Requires iOS 18 or later. Matching source and third-party license texts accompany the IPA.
+Download the release IPA, verify its SHA-256 and use SideStore or a compatible personal-signing tool to sign and install it. New packages use `Unora-vVERSION-BuildNUMBER.ipa`. Back up your library before upgrading and use the same signing identity as the previous install. Requires iOS 18 or later. Matching source and third-party license texts accompany the IPA.
 
 ## Listen and organize
 

@@ -23,7 +23,7 @@ type nativeSwitchCandidate struct {
 
 var nativeSwitchSearch = core.GetSearchFunc
 
-var switchVersionEnglish = regexp.MustCompile(`(?i)\b(live|remix|demo|acoustic|instrumental|cover|remaster(?:ed)?|karaoke|sped|slowed)\b`)
+var switchVersionEnglish = regexp.MustCompile(`(?i)\b(live|remix|demo|acoustic|instrumental|cover|remaster(?:ed)?|karaoke|sped|slowed|radio edit|extended|english version|mandarin version|cantonese version|japanese version|korean version)\b`)
 
 func nativeVersionSignature(song *model.Song) string {
 	text := strings.ToLower(core.NormalizeSearchQuery(song.Name + " " + song.Album))
@@ -34,7 +34,7 @@ func nativeVersionSignature(song *model.Song) string {
 		}
 		markers[token] = true
 	}
-	for token, category := range map[string]string{"现场": "live", "演唱会": "live", "翻唱": "cover", "伴奏": "instrumental", "纯音乐": "instrumental", "重制": "remaster", "混音": "remix", "加速": "sped", "慢速": "slowed"} {
+	for token, category := range map[string]string{"现场": "live", "演唱会": "live", "翻唱": "cover", "伴奏": "instrumental", "纯音乐": "instrumental", "重制": "remaster", "混音": "remix", "加速": "sped", "慢速": "slowed", "国语版": "mandarin version", "粤语版": "cantonese version", "英语版": "english version", "日语版": "japanese version", "韩语版": "korean version"} {
 		if strings.Contains(text, token) {
 			markers[category] = true
 		}
@@ -71,17 +71,7 @@ func nativeSwitchMatch(original, candidate *model.Song) (float64, bool) {
 // Automatic replacement must be conservative: a fuzzy candidate is still useful
 // in the manual picker, but cannot silently replace a recording in the queue.
 func sameAutomaticRecording(original, candidate model.Song) bool {
-	artist := core.SearchMatchText(original.Artist)
-	title := core.SearchMatchText(original.Name)
-	if artist == "" || artist != core.SearchMatchText(candidate.Artist) ||
-		title == "" || title != core.SearchMatchText(candidate.Name) {
-		return false
-	}
-	left, right := original.Extra["isrc"], candidate.Extra["isrc"]
-	if left != "" && right != "" && !strings.EqualFold(left, right) {
-		return false
-	}
-	return original.Duration > 0 && candidate.Duration > 0 && core.IntAbs(original.Duration-candidate.Duration) <= 3
+	return scoreRecording(identifyRecording(original), identifyRecording(candidate)) > 0
 }
 
 func nativeSwitchCandidates(params map[string]json.RawMessage) (interface{}, error) {

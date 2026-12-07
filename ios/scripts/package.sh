@@ -6,7 +6,10 @@ bash ios/scripts/build-go.sh device
 python3 ios/scripts/notices.py
 source_revision="$(git rev-parse HEAD)"
 # GitHub starts a fresh workflow at run 1. Keep upgrades above the predecessor.
-build_number="${UNORA_BUILD_NUMBER:-$((100 + ${GITHUB_RUN_NUMBER:-1}))}"
+build_number="${UNORA_BUILD_NUMBER:-$((100 + ${GITHUB_RUN_NUMBER:-12}))}"
+version="$(sed -nE "s/^[[:space:]]+MARKETING_VERSION: '([0-9]+\.[0-9]+\.[0-9]+)'$/\1/p" ios/project.yml)"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build_number" =~ ^[0-9]+$ ]]
+if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then [[ "${GITHUB_REF_NAME:-}" == "ios-v$version" ]]; fi
 xcodegen generate --spec ios/project.yml
 xcodebuild -project ios/MusicDL.xcodeproj -scheme MusicDL -configuration Release \
   -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/build/DerivedData \
@@ -20,6 +23,8 @@ plutil -lint "$plist"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist")" == "${IOS_APP_ID:-com.guohuiyuan.musicdl.nativedesign}" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' "$plist")" == Unora ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleName' "$plist")" == Unora ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")" == "$version" ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist")" == "$build_number" ]]
 icon_base="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles:0' "$plist")"
 swift ios/scripts/icon.swift ios/MusicDL/Assets.xcassets/UnoraIcon.appiconset/Unora-Default.png "$app/${icon_base}@2x.png"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print UnoraSourceRevision' "$plist")" == "$source_revision" ]]
@@ -28,7 +33,8 @@ package_dir="$(mktemp -d "$PWD/ios/build/Package.XXXXXX")"
 trap 'rm -rf "$package_dir"' EXIT
 mkdir -p "$package_dir/Payload"
 ditto "$app" "$package_dir/Payload/MusicDL.app"
-output="$PWD/Unora.ipa"
+ipa="Unora-v$version-Build$build_number.ipa"
+output="$PWD/$ipa"
 rm -f "$output"
 (cd "$package_dir" && zip -qry "$output" Payload)
 unzip -tq "$output"
@@ -45,7 +51,7 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
         'CFBundleDisplayName', 'CFBundleName', 'CFBundleIdentifier', 'CFBundleVersion'
     )}))
 PY
-shasum -a 256 Unora.ipa > Unora.ipa.sha256
+shasum -a 256 "$ipa" > "$ipa.sha256"
 git rev-parse HEAD > Unora-source.txt
 cp LICENSE Unora-LICENSE.txt
 cp ios/MusicDL/ThirdPartyNotices.txt Unora-ThirdPartyNotices.txt

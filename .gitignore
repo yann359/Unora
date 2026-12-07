@@ -58,6 +58,8 @@ xcuserdata/
 DerivedData/
 /Unora.ipa
 /Unora.ipa.sha256
+/Unora-v*-Build*.ipa
+/Unora-v*-Build*.ipa.sha256
 /Unora-verification.json
 /Unora-source.txt
 /Unora-LICENSE.txt

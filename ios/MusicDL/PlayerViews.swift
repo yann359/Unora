@@ -73,6 +73,7 @@ struct FullPlayer: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var song: Song? { audio.currentSong }
+    private var lyricTrack: Song? { audio.lyricsSong ?? song }
     private var trackDuration: Double {
         audio.duration > 0 ? audio.duration : audio.isPlayingPreview ? 0 : Double(song?.duration ?? 0)
     }
@@ -102,7 +103,7 @@ struct FullPlayer: View {
         .onAppear { draftPosition = audio.position; rate = Double(audio.playbackRate) }
         .onChange(of: audio.position) { _, value in if !seeking { draftPosition = value } }
         .onChange(of: song?.key) { _, _ in seeking = false; draftPosition = 0 }
-        .task(id: "\(page == 1):\(song?.key ?? ""):\(lyricAttempt)") {
+        .task(id: "\(page == 1):\(lyricTrack?.key ?? ""):\(lyricAttempt)") {
             if page == 1 { await loadLyrics() }
         }
     }
@@ -155,7 +156,7 @@ struct FullPlayer: View {
     }
 
     @ViewBuilder private var lyricPage: some View {
-        if let song, lyricSongKey == song.key {
+        if let song, lyricSongKey == lyricTrack?.key {
             LyricsPane(timeline: lyrics, songKey: song.key, previewPosition: seeking ? draftPosition : nil,
                        sameTrack: lyricMatchesTrack, loading: lyricLoading,
                        error: lyricError, retry: { lyricAttempt += 1 })
@@ -279,7 +280,7 @@ struct FullPlayer: View {
             .sensoryFeedback(.selection, trigger: page)
     }
     private func loadLyrics() async {
-        guard let song else { return }
+        guard let song = lyricTrack else { return }
         if lyricSongKey == song.key, !lyrics.lines.isEmpty { return }
         lyrics = LyricTimeline(); lyricError = nil; lyricSongKey = song.key
         lyricLoading = true
@@ -290,7 +291,7 @@ struct FullPlayer: View {
             let parsed = await Task.detached(priority: .userInitiated) {
                 LyricTimeline(LyricLine.parse(response.text, songTitle: title))
             }.value
-            if !Task.isCancelled && audio.currentSong?.key == song.key {
+            if !Task.isCancelled && lyricTrack?.key == song.key {
                 lyrics = parsed
                 lyricMatchesTrack = response.sameTrack
                 if !response.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && lyrics.lines.isEmpty {

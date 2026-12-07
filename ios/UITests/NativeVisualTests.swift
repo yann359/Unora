@@ -104,9 +104,9 @@ final class NativeVisualTests: XCTestCase {
         XCTAssertTrue(app.buttons["展开播放器"].waitForExistence(timeout: 10), "Real search result did not enter the existing player queue")
         capture("search-real-player-queue")
         XCUIDevice.shared.press(.home); app.activate()
-        XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
-        app.buttons["收起播放器"].tap()
-        XCTAssertTrue(finished.waitForExistence(timeout: 5))
+        XCTAssertTrue(finished.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.tabBars.buttons["搜索"].isSelected)
+        XCTAssertFalse(app.buttons["收起播放器"].exists)
         field.tap()
         let idle = NSPredicate { _, _ in
             app.staticTexts["最近搜索"].exists || app.descendants(matching: .any)["search-idle"].exists
@@ -177,6 +177,7 @@ final class NativeVisualTests: XCTestCase {
                                "-music.appearance", "light", "-music.themeColor", "resonance"]
         app.launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 35))
+        app.tabBars.buttons["发现"].tap()
         // When the network is unavailable the captured screen honestly shows that state.
         let settled = NSPredicate { _, _ in
             app.staticTexts["推荐歌单"].exists || app.staticTexts["推荐单曲"].exists ||
@@ -267,10 +268,9 @@ final class NativeVisualTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 8), .completed)
         XCTAssertTrue(app.buttons["展开播放器"].exists)
         XCUIDevice.shared.press(.home); app.activate()
-        XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
-        app.buttons["收起播放器"].tap()
-        XCTAssertTrue(app.buttons["收起播放器"].waitForNonExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["展开播放器"].waitForExistence(timeout: 8))
+        XCTAssertTrue(song.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.tabBars.buttons["音乐库"].isSelected)
+        XCTAssertFalse(app.buttons["收起播放器"].exists)
         capture("accessory-before-reopen-\(style)")
         guard tapVisibleAccessory(app, id: "open-player") else { return }
         // An actual expanded view, rather than a successful tap call, proves navigation.
@@ -418,8 +418,9 @@ final class NativeVisualTests: XCTestCase {
         }
         media.tap()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8), "System media tap did not activate Unora")
-        XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
-        capture("system-media-tap-restored-player")
+        XCTAssertTrue(song.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["收起播放器"].exists)
+        capture("system-media-tap-restored-page")
     }
 
     func testSystemMediaIslandLongPressControlsWhenExposedBySimulator() throws {
@@ -454,7 +455,8 @@ final class NativeVisualTests: XCTestCase {
         // app.activate is only for verifying the resulting app state here;
         // the separate tap test is the evidence for system-to-app activation.
         app.activate()
-        XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
+        XCTAssertTrue(song.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["收起播放器"].exists)
         XCTAssertTrue(app.buttons["暂停"].waitForExistence(timeout: 5))
     }
 
@@ -575,40 +577,28 @@ final class NativeVisualTests: XCTestCase {
         capture("appearance-restored-library-preserved")
     }
 
-    func testMediaRepairRunsAndKeepsPlayingThenPausedState() {
-        let app = open("light", emptyPlayer: true)
+    func testForegroundKeepsExplicitLyricsAndColdLaunchRestoresTab() {
+        let app = open("light", extra: ["--ui-restore-tab"])
         defer { app.terminate() }
-        app.tabBars.buttons["音乐库"].tap(); app.buttons["本地音乐"].tap()
-        let song = app.buttons["local:preview-firstlight:"]
-        XCTAssertTrue(song.waitForExistence(timeout: 8)); song.tap()
-        let pause = app.buttons["mini-player-play-pause"]
-        let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "正在播放"), object: pause)
-        XCTAssertEqual(XCTWaiter.wait(for: [playing], timeout: 8), .completed)
+        app.tabBars.buttons["音乐库"].tap()
+        app.buttons["本地音乐"].tap()
+        guard tapVisibleAccessory(app, id: "open-player") else { return }
+        let lyrics = app.buttons["歌词"]
+        XCTAssertTrue(lyrics.waitForExistence(timeout: 8))
+        lyrics.tap()
+        let timing = app.staticTexts["lyric-timing-mode"]
+        XCTAssertTrue(timing.waitForExistence(timeout: 8))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(timing.waitForExistence(timeout: 8))
+        XCTAssertTrue(lyrics.isSelected)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["音乐库"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.tabBars.buttons["音乐库"].isSelected)
+        XCTAssertFalse(app.buttons["收起播放器"].exists)
         app.tabBars.buttons["我的"].tap()
-        app.buttons["media-repair-settings"].tap()
-        app.buttons["media-repair-start"].tap()
-        XCTAssertTrue(app.staticTexts["media-repair-summary"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["检测未完成，请重新检测"].exists)
-        XCTAssertEqual(pause.value as? String, "正在播放")
-        capture("media-repair-playing-result")
-        XCUIDevice.shared.press(.home); app.activate()
-        XCTAssertTrue(app.buttons["收起播放器"].waitForExistence(timeout: 8))
-        // Use the actual visible transport. This simulator can expose an
-        // invalid AX activation point for the bottom accessory after zoom
-        // dismissal; that does not prove a device touch succeeded or failed.
-        let returnedControl = app.buttons["full-player-play-pause"]
-        XCTAssertTrue(returnedControl.waitForExistence(timeout: 8))
-        let stillPlaying = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "正在播放"), object: returnedControl)
-        XCTAssertEqual(XCTWaiter.wait(for: [stillPlaying], timeout: 8), .completed)
-        capture("media-repair-home-return-still-playing")
-        returnedControl.tap()
-        let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已暂停"), object: returnedControl)
-        XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 5), .completed)
-        app.buttons["收起播放器"].tap()
-        XCTAssertTrue(app.staticTexts["media-repair-summary"].waitForExistence(timeout: 5))
-        app.buttons["media-repair-start"].tap()
-        XCTAssertTrue(app.staticTexts["media-repair-summary"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["检测未完成，请重新检测"].exists)
-        capture("media-repair-paused-result")
+        XCTAssertFalse(app.buttons["media-repair-settings"].exists)
+        capture("navigation-cold-tab-restored")
     }
 }

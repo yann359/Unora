@@ -1,0 +1,214 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/guohuiyuan/go-music-dl/core"
+	"github.com/guohuiyuan/music-lib/model"
+)
+
+type playbackCandidate struct {
+	song  model.Song
+	score float64
+}
+
+type playbackMapping struct {
+	song    model.Song
+	expires time.Time
+}
+
+var playbackMappings = struct {
+	sync.Mutex
+	values map[string]playbackMapping
+}{values: make(map[string]playbackMapping)}
+
+func resolveNativeFallback(ctx context.Context, original model.Song) (nativeAsset, error) {
+	key := original.Source + "\x00" + original.ID
+	identity := identifyRecording(original)
+	playbackMappings.Lock()
+	mapped := playbackMappings.values[key]
+	playbackMappings.Unlock()
+	if time.Now().Before(mapped.expires) && scoreRecording(identity, identifyRecording(mapped.song)) > 0 {
+		attempt, stop := context.WithTimeout(ctx, 3*time.Second)
+		asset, err := resolveAndProbe(attempt, mapped.song)
+		stop()
+		if err == nil {
+			return asset, nil
+		}
+	}
+
+	searchCtx, stopSearching := context.WithTimeout(ctx, 6*time.Second)
+	defer stopSearching()
+	sources := switchCandidateSources(original.Source, "")
+	if original.Source != "apple" {
+		sources = append([]string{"apple"}, sources...)
+	}
+	if original.Source != "soda" && core.GetSearchFunc("soda") != nil {
+		sources = append(sources, "soda")
+	}
+	jobs := make(chan string, len(sources))
+	parts := make(chan []playbackCandidate, len(sources))
+	for _, source := range sources {
+		jobs <- source
+	}
+	close(jobs)
+	for range min(4, len(sources)) {
+		go func() {
+			for source := range jobs {
+				parts <- searchRecordingCandidates(searchCtx, original, identity, source)
+			}
+		}()
+	}
+	var candidates []playbackCandidate
+	for range sources {
+		select {
+		case part := <-parts:
+			candidates = append(candidates, part...)
+		case <-searchCtx.Done():
+			goto rank
+		}
+	}
+rank:
+	sort.SliceStable(candidates, func(i, j int) bool {
+		a, b := candidates[i], candidates[j]
+		if a.score != b.score {
+			return a.score > b.score
+		}
+		if a.song.Source != b.song.Source {
+			return a.song.Source < b.song.Source
+		}
+		return a.song.ID < b.song.ID
+	})
+	var previews, complete []playbackCandidate
+	for _, candidate := range candidates {
+		if candidate.song.Source == "apple" || candidate.song.Source == "spotify" {
+			if candidate.score >= 1 {
+				previews = append(previews, candidate)
+			}
+		} else {
+			complete = append(complete, candidate)
+		}
+	}
+	candidates = complete
+	fullCtx, stopFull := context.WithTimeout(ctx, 6*time.Second)
+	defer stopFull()
+	// Check the two strongest alternatives at a time and keep provider order
+	// deterministic for equally supported matches.
+	for start := 0; start < min(len(candidates), 6) && fullCtx.Err() == nil; start += 2 {
+		batch := candidates[start:min(start+2, len(candidates))]
+		attempt, stop := context.WithTimeout(fullCtx, 3*time.Second)
+		type result struct {
+			asset nativeAsset
+			err   error
+		}
+		results := make([]chan result, len(batch))
+		for i, choice := range batch {
+			ch := make(chan result, 1)
+			results[i] = ch
+			go func() { asset, err := resolveAndProbe(attempt, choice.song); ch <- result{asset, err} }()
+		}
+		for i, result := range results {
+			select {
+			case outcome := <-result:
+				if outcome.err != nil {
+					continue
+				}
+				if batch[i].score >= 1.1 {
+					playbackMappings.Lock()
+					if len(playbackMappings.values) >= 256 {
+						clear(playbackMappings.values)
+					}
+					playbackMappings.values[key] = playbackMapping{batch[i].song, time.Now().Add(30 * time.Minute)}
+					playbackMappings.Unlock()
+				}
+				stop()
+				return outcome.asset, nil
+			case <-attempt.Done():
+			}
+		}
+		stop()
+	}
+	// A catalog preview is a separate capability. The Swift player labels it
+	// and disables full-recording lyric sync for its unknown excerpt offset.
+	for _, candidate := range previews[:min(1, len(previews))] {
+		asset, err := resolveAndProbe(ctx, candidate.song)
+		if err == nil {
+			return asset, nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nativeAsset{}, err
+	}
+	return nativeAsset{}, errors.New("playback: no authorized matching recording")
+}
+
+func searchRecordingCandidates(ctx context.Context, original model.Song, identity recordingIdentity, source string) []playbackCandidate {
+	query := core.NormalizeSearchQuery(original.Name + " " + original.Artist)
+	title := core.NormalizeSearchQuery(original.Name)
+	var part []playbackCandidate
+	for i, keyword := range []string{query, title} {
+		if ctx.Err() != nil || keyword == "" || (i == 1 && (title == query || len(part) > 0)) {
+			break
+		}
+		songs, _ := boundedSourceCallContext(ctx, source, "recording-search", keyword, func() ([]model.Song, error) {
+			fn := nativeSwitchSearch(source)
+			if fn == nil {
+				return nil, nil
+			}
+			return fn(keyword)
+		})
+		seen := make(map[string]bool)
+		for _, song := range songs[:min(25, len(songs))] {
+			if song.ID == "" || seen[song.ID] || (song.IsVIP && core.CM.Get(source) == "") {
+				continue
+			}
+			seen[song.ID] = true
+			song.Source = source
+			if score := scoreRecording(identity, identifyRecording(song)); score > 0 {
+				part = append(part, playbackCandidate{song, score})
+			}
+		}
+	}
+	sort.SliceStable(part, func(i, j int) bool { return part[i].score > part[j].score })
+	if len(part) > 1 && part[0].score < 1.3 && part[0].score == part[1].score {
+		return nil
+	}
+	return part[:min(2, len(part))]
+}
+
+func resolveAndProbe(ctx context.Context, song model.Song) (nativeAsset, error) {
+	asset, err := resolveNativeAsset(ctx, song)
+	if err != nil {
+		return nativeAsset{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
+	if err != nil {
+		return nativeAsset{}, err
+	}
+	for name, value := range asset.Headers {
+		req.Header.Set(name, value)
+	}
+	req.Header.Set("Range", "bytes=0-511")
+	resp, err := nativeSwitchHTTP.Do(req)
+	if err != nil {
+		return nativeAsset{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
+		return nativeAsset{}, errors.New("playback: audio URL rejected")
+	}
+	prefix, err := io.ReadAll(io.LimitReader(resp.Body, 512))
+	if err != nil || core.DetectAudioExtBySignature(prefix) == "" ||
+		strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+		return nativeAsset{}, errors.New("playback: invalid audio response")
+	}
+	// AVFoundation still determines whether the actual stream plays.
+	return asset, nil
+}

@@ -3,10 +3,12 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/guohuiyuan/go-music-dl/core"
 	"github.com/guohuiyuan/music-lib/model"
@@ -74,6 +76,34 @@ func TestNativeSearchKeepsAuthorizationMetadataAndPartialErrors(t *testing.T) {
 	if song.Source != "netease" || song.AlbumID != "album" || song.Link != "https://example.com/track" || !song.IsVIP || !strings.Contains(song.Extra, "lossless") {
 		t.Fatalf("metadata changed: %#v", song)
 	}
+}
+
+func TestNativeSearch100SequentialQueriesWithPartialFailures(t *testing.T) {
+	initCollectionDBForTest(t)
+	original := nativeSearchProvider
+	t.Cleanup(func() { nativeSearchProvider = original })
+	nativeSearchProvider = func(source string) core.SearchFunc {
+		return func(query string) ([]model.Song, error) {
+			if source == "qq" {
+				return nil, errors.New("fixture unavailable")
+			}
+			return []model.Song{{ID: query, Name: query, Artist: "test", Duration: 180}}, nil
+		}
+	}
+	start := time.Now()
+	for i := range 100 {
+		query := fmt.Sprintf("query-%d", i)
+		input := fmt.Sprintf(`{"action":"search","params":{"q":%q,"sources":["netease","qq"]}}`, query)
+		raw, err := NativeClientRequest(input)
+		var envelope struct {
+			Data nativeClientResults `json:"data"`
+		}
+		if err != nil || json.Unmarshal([]byte(raw), &envelope) != nil || len(envelope.Data.Songs) != 1 ||
+			len(envelope.Data.Errors) != 1 || envelope.Data.Songs[0].ID != query {
+			t.Fatalf("query %d returned stale or incomplete results: %v", i, err)
+		}
+	}
+	t.Logf("100 isolated two-source searches in %s", time.Since(start))
 }
 
 type nativeClientTransport func(*http.Request) (*http.Response, error)

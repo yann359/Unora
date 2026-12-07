@@ -159,7 +159,7 @@ func artists(values []artist) string {
 func song(t track) model.Song {
 	return model.Song{ID: t.ID, Name: t.Name, Artist: artists(t.Artists), Album: t.Album.Name,
 		AlbumID: t.Album.ID, Duration: t.Duration / 1000, Source: "spotify", Cover: cover(t.Album.Images),
-		Link: "https://open.spotify.com/track/" + t.ID, Ext: "mp3", Extra: map[string]string{"preview_url": t.Preview}}
+		Link: "https://open.spotify.com/track/" + t.ID, Ext: "mp3", Extra: map[string]string{"preview_url": t.Preview, "isrc": t.ExternalIDs.ISRC}}
 }
 func collection(p playlist) model.Playlist {
 	count := p.Tracks.Total

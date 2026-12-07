@@ -26,6 +26,13 @@ import (
 var startMu sync.Mutex
 var pathsReady bool
 
+type resolveRequest struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+var resolves sync.Map
+
 func response(value string, err error) *C.char {
 	if err != nil {
 		data, _ := json.Marshal(map[string]string{"error": err.Error()})
@@ -65,6 +72,30 @@ func MusicDLStart(root *C.char) *C.char {
 func MusicDLResolve(song *C.char, fallback C.int) *C.char {
 	value, err := web.NativePlaybackAsset(C.GoString(song), fallback != 0)
 	return response(value, err)
+}
+
+//export MusicDLBeginResolve
+func MusicDLBeginResolve(id *C.char) {
+	ctx, cancel := context.WithCancel(context.Background())
+	resolves.Store(C.GoString(id), resolveRequest{ctx, cancel})
+}
+
+//export MusicDLCancelResolve
+func MusicDLCancelResolve(id *C.char) {
+	if value, ok := resolves.LoadAndDelete(C.GoString(id)); ok {
+		value.(resolveRequest).cancel()
+	}
+}
+
+//export MusicDLResolveRequest
+func MusicDLResolveRequest(id *C.char, song *C.char, fallback C.int) *C.char {
+	value, ok := resolves.Load(C.GoString(id))
+	if !ok {
+		return response("", context.Canceled)
+	}
+	defer MusicDLCancelResolve(id)
+	result, err := web.NativePlaybackAssetContext(value.(resolveRequest).ctx, C.GoString(song), fallback != 0)
+	return response(result, err)
 }
 
 //export MusicDLFree

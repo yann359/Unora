@@ -26,7 +26,6 @@ struct ProfileScreen: View {
             }
             Section("偏好设置") {
                 NavigationLink { AppearanceScreen() } label: { Label("外观", systemImage: "circle.lefthalf.filled") }.accessibilityIdentifier("appearance-settings")
-                MediaRepairLink()
                 NavigationLink { SettingsScreen(group: "playback", title: "播放与搜索") } label: { Label("播放与搜索", systemImage: "slider.horizontal.3") }
                 NavigationLink { SettingsScreen(group: "download", title: "下载与音质") } label: { Label("下载与音质", systemImage: "waveform.badge.magnifyingglass") }
                 NavigationLink { SettingsScreen(group: "webdav", title: "WebDAV") } label: { Label("WebDAV", systemImage: "externaldrive.connected.to.line.below") }
@@ -176,7 +175,6 @@ struct SettingsScreen: View {
         Form {
             if group == "all" {
                 Section("系统与外观") {
-                    MediaRepairLink()
                     NavigationLink { AppearanceScreen() } label: { Label("外观", systemImage: "circle.lefthalf.filled") }
                 }
             }

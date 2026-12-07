@@ -50,10 +50,14 @@ func retryableSearchResponse(message string) bool {
 // Also used by the legacy automatic-switch path. Its workers need the same
 // per-source limits and same-goroutine panic boundary as native searches.
 func boundedSourceCall[T any](source, operation, identity string, timeout time.Duration, fn func() (T, error)) (T, error) {
-	var zero T
-	pool := nativeSourcePool(source)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	return boundedSourceCallContext(ctx, source, operation, identity, fn)
+}
+
+func boundedSourceCallContext[T any](ctx context.Context, source, operation, identity string, fn func() (T, error)) (T, error) {
+	var zero T
+	pool := nativeSourcePool(source)
 	key := nativeProviderKey(operation, source) + fmt.Sprintf(":%x", sha256.Sum256([]byte(identity)))
 	value, err := pool.run(ctx, key, func() (interface{}, error) { return fn() })
 	if result, ok := value.(T); ok {
