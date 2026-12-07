@@ -21,24 +21,33 @@ final class NativeVisualTests: XCTestCase {
         let options = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "song-selection-row-"))
         XCTAssertTrue(options.element(boundBy: 1).waitForExistence(timeout: 45), "Real providers must return two selectable songs")
         // Bind to real source identities before asynchronous sources finish.
-        let first = app.buttons[options.element(boundBy: 0).identifier]
-        let second = app.buttons[options.element(boundBy: 1).identifier]
+        let firstID = options.element(boundBy: 0).identifier
+        let secondID = options.element(boundBy: 1).identifier
+        XCTAssertNotEqual(firstID, secondID)
+        let first = app.buttons[firstID]
+        let second = app.buttons[secondID]
         first.tap()
         let firstSelected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已选择"), object: first)
         XCTAssertEqual(XCTWaiter.wait(for: [firstSelected], timeout: 5), .completed)
         // Bring a partly clipped row fully above the native bottom search field.
-        if second.frame.maxY >= search.frame.minY {
+        if !second.isHittable || second.frame.maxY >= search.frame.minY {
             let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: search.frame.minY - 20))
             let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 180))
             from.press(forDuration: 0.05, thenDragTo: to)
         }
-        second.tap()
-        let secondSelected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已选择"), object: second)
-        XCTAssertEqual(XCTWaiter.wait(for: [secondSelected], timeout: 5), .completed)
         let done = app.buttons["song-selection-done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5)); XCTAssertTrue(done.isHittable, "Commit must remain reachable with the search keyboard visible")
-        XCTAssertTrue(done.label.contains("2")); done.tap()
+        second.tap()
+        let twoSelected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "完成 (2)"), object: done)
+        XCTAssertEqual(XCTWaiter.wait(for: [twoSelected], timeout: 8), .completed)
+        XCTAssertTrue(done.isHittable, "Commit must remain reachable with the search keyboard visible")
+        done.tap()
         XCTAssertTrue(app.buttons["playlist-import"].waitForExistence(timeout: 25))
+        // Result rows may be re-laid out as more providers finish. Verify the exact IDs saved to the playlist.
+        for identifier in [firstID, secondID] {
+            let prefix = String(identifier.dropFirst("song-selection-row-".count)) + ":"
+            let added = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
+            XCTAssertTrue(added.waitForExistence(timeout: 8), "The selected song must be saved to the playlist: \(identifier)")
+        }
         capture("playlist-native-real-search-multiple-added")
         app.buttons["playlist-import"].tap()
         app.buttons["粘贴歌曲列表"].tap()
