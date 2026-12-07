@@ -16,6 +16,32 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertFalse(engine.isPlaying)
     }
 
+    func testElevenRapidSkipsOnlyStartTheFinalRecording() async throws {
+        let url = try fixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let queue = songs(12)
+        let engine = AudioEngine(files: AudioFiles { song, _ in
+            if song.id != "11" { try? await Task.sleep(for: .seconds(1)) }
+            return AssetDescriptor(url: url, headers: [:], temporary: "", source: song.source, id: song.id)
+        })
+        defer { engine.shutdown() }
+        var played: Set<Int> = []
+        engine.stateDidChange = { state in
+            if state["playing"] as? Bool == true, let index = state["index"] as? Int { played.insert(index) }
+        }
+        engine.handle(PlaybackRequest(action: "queue", songs: queue, index: 0, loop: "none", order: "list"))
+        engine.play()
+        await Task.yield()
+        for _ in 0..<11 { engine.skip(1) }
+        for _ in 0..<80 {
+            if engine.isPlaying { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(engine.currentSong, queue.last)
+        XCTAssertEqual(played, [11])
+        XCTAssertTrue(engine.isPlaying)
+    }
+
     func testPreparingStreamDoesNotDownloadAndPreservesLocalFile() async throws {
         let url = try fixture()
         defer { try? FileManager.default.removeItem(at: url) }

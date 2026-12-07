@@ -32,6 +32,8 @@
 
 设备侧 30 分钟后台播放、真实弱网、锁屏与灵动岛、AirPlay、ProMotion、Time Profiler、SwiftUI Instrument、功耗和内存泄漏数据仍需可连接的 iPhone 和 Xcode Instruments。模拟器与匿名探测结果不作为这些项目的验收依据。
 
+Windows Go 全量和 Go vet、12 项 JavaScript 测试及 7 项 IPA 校验器用例已通过。100 次双音源隔离搜索均返回对应查询的结果并保留单源失败状态。本机用时约 61 毫秒是测试数据和进程内处理的耗时。另通过《玻璃》录音身份、伪音频拒绝和阻塞旧请求取消回归。首个 1.1.0 构建为预验收 Build 112，REA 证据 `ev_53bd2c9eb5cdd5bb7ecfe3f28e024b8ebb370fe9f7e192b230ed649b1faa9c9f`。[Build 112 工作流](https://github.com/yann359/Unora/actions/runs/47758251414)
+
 ## 播放体验与多平台适配（2026-12-04）
 
 从 Build 107 对应的 `main`（`883d6c5`）继续，开发分支 `codex/playback-platform-refresh`。SwiftUI、现有 Go 桥接、音源目录与 AVFoundation 继续作为正常应用入口。

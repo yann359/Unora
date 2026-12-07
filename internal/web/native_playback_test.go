@@ -54,6 +54,40 @@ func TestNativePlaybackRejectsLocalTraversal(t *testing.T) {
 	}
 }
 
+func TestPlaybackResolveCancellationDoesNotWaitForLegacyIO(t *testing.T) {
+	previous := nativePreparePlaybackSource
+	t.Cleanup(func() { nativePreparePlaybackSource = previous })
+	started, release := make(chan struct{}), make(chan struct{})
+	exited := make(chan struct{})
+	nativePreparePlaybackSource = func(song *model.Song) (string, string, error) {
+		close(started)
+		<-release
+		close(exited)
+		return "", "", errors.New("fixture offline")
+	}
+	defer func() {
+		close(release)
+		<-exited
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := NativePlaybackAssetContext(ctx, `{"source":"netease","id":"cancel-fixture"}`, false)
+		result <- err
+	}()
+	<-started
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected canceled playback, got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("playback cancellation waited for a blocked provider")
+	}
+}
+
 func TestGarethGlassRecordingIdentity(t *testing.T) {
 	studio := model.Song{ID: "6769327013", Source: "apple", Name: "玻璃", Artist: "Gareth.T",
 		Album: "玻璃 - Single", Duration: 185, Extra: map[string]string{"isrc": "HKI492650215"}}
@@ -96,6 +130,7 @@ func TestGlassFallbackUsesActualAudioAndReturnsResolvedRecording(t *testing.T) {
 		nativeSwitchSearch, nativePreparePlaybackSource, nativeSwitchHTTP = previousSearch, previousResolve, previousHTTP
 	})
 	original := model.Song{ID: "glass-regression", Source: "netease", Name: "玻璃", Artist: "Gareth.T", Album: "玻璃", Duration: 185}
+	var completeAvailable atomic.Bool
 	nativeSwitchSearch = func(source string) core.SearchFunc {
 		return func(query string) ([]model.Song, error) {
 			switch source {
@@ -107,6 +142,12 @@ func TestGlassFallbackUsesActualAudioAndReturnsResolvedRecording(t *testing.T) {
 				candidate := original
 				candidate.ID = "6769327013"
 				return []model.Song{candidate}, nil
+			case "kuwo":
+				if completeAvailable.Load() {
+					candidate := original
+					candidate.ID = "glass-kuwo-fixture"
+					return []model.Song{candidate}, nil
+				}
 			}
 			return nil, nil
 		}
@@ -119,6 +160,8 @@ func TestGlassFallbackUsesActualAudioAndReturnsResolvedRecording(t *testing.T) {
 			return "https://audio.example.invalid/denied", "", nil
 		case "apple":
 			return "https://audio.example.invalid/preview", "", nil
+		case "kuwo":
+			return "https://audio.example.invalid/complete", "", nil
 		}
 		return "", "", errors.New("unavailable")
 	}
@@ -127,6 +170,10 @@ func TestGlassFallbackUsesActualAudioAndReturnsResolvedRecording(t *testing.T) {
 			t.Error("unexpected playback request headers")
 		}
 		if req.URL.Path == "/denied" {
+			if completeAvailable.Load() {
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}
 			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("<html>Denied</html>"))}, nil
 		}
 		return &http.Response{StatusCode: 206, Body: io.NopCloser(strings.NewReader("ID3 audio fixture"))}, nil
@@ -136,5 +183,11 @@ func TestGlassFallbackUsesActualAudioAndReturnsResolvedRecording(t *testing.T) {
 	got, err := resolveNativeFallback(ctx, original)
 	if err != nil || got.Source != "apple" || got.Song.ID != "6769327013" || calls.Load() != 2 {
 		t.Fatalf("resolved=%+v calls=%d error=%v", got, calls.Load(), err)
+	}
+	completeAvailable.Store(true)
+	start := time.Now()
+	got, err = resolveNativeFallback(ctx, original)
+	if err != nil || got.Source != "kuwo" || time.Since(start) >= 3*time.Second {
+		t.Fatalf("slow source masked working alternative: source=%q elapsed=%v error=%v", got.Source, time.Since(start), err)
 	}
 }

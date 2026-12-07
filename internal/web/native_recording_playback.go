@@ -42,6 +42,14 @@ func resolveNativeFallback(ctx context.Context, original model.Song) (nativeAsse
 		if err == nil {
 			return asset, nil
 		}
+		if ctx.Err() != nil {
+			return nativeAsset{}, ctx.Err()
+		}
+		playbackMappings.Lock()
+		if playbackMappings.values[key].expires == mapped.expires {
+			delete(playbackMappings.values, key)
+		}
+		playbackMappings.Unlock()
 	}
 
 	searchCtx, stopSearching := context.WithTimeout(ctx, 6*time.Second)
@@ -68,14 +76,10 @@ func resolveNativeFallback(ctx context.Context, original model.Song) (nativeAsse
 	}
 	var candidates []playbackCandidate
 	for range sources {
-		select {
-		case part := <-parts:
-			candidates = append(candidates, part...)
-		case <-searchCtx.Done():
-			goto rank
-		}
+		// Each worker returns on the shared deadline, including when its
+		// legacy provider continues in the bounded pool.
+		candidates = append(candidates, (<-parts)...)
 	}
-rank:
 	sort.SliceStable(candidates, func(i, j int) bool {
 		a, b := candidates[i], candidates[j]
 		if a.score != b.score {
@@ -99,39 +103,37 @@ rank:
 	candidates = complete
 	fullCtx, stopFull := context.WithTimeout(ctx, 6*time.Second)
 	defer stopFull()
-	// Check the two strongest alternatives at a time and keep provider order
-	// deterministic for equally supported matches.
+	// Try the strongest alternatives in pairs. A slow provider cannot mask
+	// another verified stream from the same scheduling batch.
 	for start := 0; start < min(len(candidates), 6) && fullCtx.Err() == nil; start += 2 {
 		batch := candidates[start:min(start+2, len(candidates))]
 		attempt, stop := context.WithTimeout(fullCtx, 3*time.Second)
 		type result struct {
-			asset nativeAsset
-			err   error
+			asset  nativeAsset
+			err    error
+			choice playbackCandidate
 		}
-		results := make([]chan result, len(batch))
-		for i, choice := range batch {
-			ch := make(chan result, 1)
-			results[i] = ch
-			go func() { asset, err := resolveAndProbe(attempt, choice.song); ch <- result{asset, err} }()
+		results := make(chan result, len(batch))
+		for _, choice := range batch {
+			go func() { asset, err := resolveAndProbe(attempt, choice.song); results <- result{asset, err, choice} }()
 		}
-		for i, result := range results {
-			select {
-			case outcome := <-result:
-				if outcome.err != nil {
-					continue
-				}
-				if batch[i].score >= 1.1 {
-					playbackMappings.Lock()
-					if len(playbackMappings.values) >= 256 {
-						clear(playbackMappings.values)
-					}
-					playbackMappings.values[key] = playbackMapping{batch[i].song, time.Now().Add(30 * time.Minute)}
-					playbackMappings.Unlock()
-				}
-				stop()
-				return outcome.asset, nil
-			case <-attempt.Done():
+		for range batch {
+			outcome := <-results
+			if outcome.err != nil || ctx.Err() != nil {
+				continue
 			}
+			if outcome.choice.score >= 1.1 {
+				mappedSong := outcome.choice.song
+				mappedSong.URL = "" // Always resolve new media when reusing identity.
+				playbackMappings.Lock()
+				if len(playbackMappings.values) >= 256 {
+					clear(playbackMappings.values)
+				}
+				playbackMappings.values[key] = playbackMapping{mappedSong, time.Now().Add(30 * time.Minute)}
+				playbackMappings.Unlock()
+			}
+			stop()
+			return outcome.asset, nil
 		}
 		stop()
 	}
