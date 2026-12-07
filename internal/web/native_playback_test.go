@@ -130,6 +130,11 @@ func TestGlassFallbackUsesActualAudioAndReturnsResolvedRecording(t *testing.T) {
 		nativeSwitchSearch, nativePreparePlaybackSource, nativeSwitchHTTP = previousSearch, previousResolve, previousHTTP
 	})
 	original := model.Song{ID: "glass-regression", Source: "netease", Name: "玻璃", Artist: "Gareth.T", Album: "玻璃", Duration: 185}
+	t.Cleanup(func() {
+		playbackMappings.Lock()
+		delete(playbackMappings.values, original.Source+"\x00"+original.ID)
+		playbackMappings.Unlock()
+	})
 	var completeAvailable atomic.Bool
 	nativeSwitchSearch = func(source string) core.SearchFunc {
 		return func(query string) ([]model.Song, error) {
