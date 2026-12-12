@@ -1,6 +1,11 @@
 # Unora 开发交接
 
-## 1.2.0 · 搜索精度与录音聚合
+## 1.2.0 · Build 119 · 搜索精度与录音聚合
+
+[正式 Release](https://github.com/yann359/Unora/releases/tag/ios-v1.2.0) · [未签名 IPA](https://github.com/yann359/Unora/releases/download/ios-v1.2.0/Unora-v1.2.0-Build119.ipa) · [正式构建](https://github.com/yann359/Unora/actions/runs/48949592054)
+
+- 标签 ios-v1.2.0 指向 b220361f5e5323db5e3aedcd5e01a0d3f02483bf。Build 117 被新版流程替代，Build 118 预检通过，Build 119 发布为 Latest。已逐项核对 382 个源码文件、ZIP CRC、arm64、版本及 Bundle ID。公开重下载文件 14,377,480 字节，与 Actions 和 REA 核对结果一致。SHA-256 为 `5bd52b992684e6a1067c0e5525361a93ae1b4bb167d3e0da20647c80263bcee4`。
+- 正式模拟器测试 106 项原生通过，界面 17 项通过、2 项跳过，无失败。跳过的是模拟器不可见的灵动岛点击及长按。真实三来源桥接搜索首批 713 ms，冷查询 1078 ms，缓存查询 3 ms，27 条结果。仅为本次构建的单次测量。未验证个人签名覆盖安装、订阅账号、真机长时播放和 Instruments。
 
 基于 1.1.1 Build 115 和主线 6d3cd75。保留现有 UI、全部来源、账号、用户库和流式播放。REA 核对旧版 IPA 及包体，搜索逻辑按 SwiftUI → C ABI → Go 源码和实际回包验证。
 
