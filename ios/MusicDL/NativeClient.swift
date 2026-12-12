@@ -245,6 +245,7 @@ struct NativeQRResult: Decodable {
     var key: String
     var status: String
     var message: String?
+    var cookie: String?
 }
 
 /// A real C-ABI transport. UI requests use Go directly; no hidden WebView is needed.
@@ -759,12 +760,21 @@ final class NativeClient: ObservableObject {
     }
     func loadCookies() async throws {
         guard !isOfflinePreview else { return }
-        let values = try await request("cookies.get").decoded([String: String].self)
+        let values: [String: String]
+        if usesNativeTransport { values = try await GoBridge.accountSessions() }
+        else { values = try await request("cookies.get").decoded([String: String].self) }
         if values != cookies { invalidateDiscovery() }
         cookies = values
         if usesNativeTransport { MusicAccounts.shared.updateLegacyCredentials(values) }
     }
     func saveCookies(_ values: [String: String]) async throws {
+        if usesNativeTransport {
+            let saved = try await GoBridge.accountSessions(changes: values)
+            if saved != cookies { invalidateDiscovery() }
+            cookies = saved
+            MusicAccounts.shared.updateLegacyCredentials(saved)
+            return
+        }
         _ = try await request("cookies.save", params: ["cookies": .object(values.mapValues(JSONValue.string))])
         try await loadCookies()
     }

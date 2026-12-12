@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 struct Song: Codable, Equatable {
     var id: String
@@ -112,7 +113,48 @@ enum GoBridge {
               let value = object["url"], let url = URL(string: value) else {
             throw NativeError.message("本地功能服务启动失败")
         }
+        // A locked Keychain must not prevent startup or public search.
+        _ = try? await accountSessions()
         return url
+    }
+
+    // Serialize Keychain writes and native memory updates off the main thread.
+    // Only opaque change fingerprints are published to SwiftUI.
+    static func accountSessions(changes: [String: String] = [:]) async throws -> [String: String] {
+        try await withCheckedThrowingContinuation { continuation in
+            worker.async {
+                do {
+                    let vault = DeviceKeychain<[String: String]>(service: "com.guohuiyuan.musicdl.accounts", account: "provider-sessions")
+                    func invoke(_ action: String, _ values: [String: String] = [:]) throws -> Data {
+                        let data = try JSONSerialization.data(withJSONObject: ["action": action, "params": ["cookies": values]] as [String: Any])
+                        return try String(decoding: data, as: UTF8.self).withCString {
+                            try decodeResponse(MusicDLRequest(UnsafeMutablePointer(mutating: $0)))
+                        }
+                    }
+                    struct Response: Decodable { let data: [String: String] }
+                    let active = try JSONDecoder().decode(Response.self, from: invoke("cookies.get")).data
+                    let saved = try vault.read()
+                    var sessions = saved ?? active
+                    if saved == nil && !active.isEmpty {
+                        try vault.write(active)
+                        guard try vault.read() == active else { throw MusicAccountError.storage }
+                        _ = try invoke("cookies.migrate", active)
+                    }
+                    if !changes.isEmpty {
+                        for (source, value) in changes {
+                            sessions[source] = value.isEmpty ? nil : value
+                        }
+                        try vault.write(sessions)
+                        guard try vault.read() == sessions else { throw MusicAccountError.storage }
+                    }
+                    if active != sessions {
+                        let patch = active.mapValues { _ in "" }.merging(sessions) { _, new in new }
+                        _ = try invoke("cookies.save", patch)
+                    }
+                    continuation.resume(returning: sessions.mapValues { Data(SHA256.hash(data: Data($0.utf8))).base64EncodedString() })
+                } catch { continuation.resume(throwing: MusicAccountError.storage) }
+            }
+        }
     }
 
     static func resolve(_ song: Song, fallback: Bool) async throws -> AssetDescriptor {

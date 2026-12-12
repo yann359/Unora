@@ -168,6 +168,13 @@ func ensureConfigDB() error {
 }
 
 func migrateLegacyCookies() error {
+	var migrated int64
+	if err := configDB.Model(&configKV{}).Where("key = ?", "ios.sessions.migrated").Count(&migrated).Error; err != nil {
+		return err
+	}
+	if migrated > 0 {
+		return nil
+	}
 	legacyPath := filepath.Clean(legacyCookieFilePath())
 	data, err := os.ReadFile(legacyPath)
 	if err != nil {
@@ -593,4 +600,41 @@ func SaveWebAuthSettings(settings WebAuthSettings) error {
 		Key:   webAuthSettingsKey,
 		Value: string(data),
 	}).Error
+}
+
+// Retire only the exact rows that were read back from the device Keychain.
+// Unrelated settings, retired providers and other hosts remain intact.
+func RetireNativeSessions(verified map[string]string) error {
+	if err := ensureConfigDB(); err != nil {
+		return err
+	}
+	err := configDB.Transaction(func(tx *gorm.DB) error {
+		for source, value := range verified {
+			if err := tx.Where("source = ? AND value = ?", source, value).Delete(&cookieEntry{}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Save(&configKV{Key: "ios.sessions.migrated", Value: "1"}).Error
+	})
+
+	if err != nil {
+		return err
+	}
+	// Remove the old app-private import only if every item was verified.
+	// Never discard unrelated legacy data or a manually selected path.
+	legacy := filepath.Clean(legacyCookieFilePath())
+	if filepath.Base(legacy) == "cookies.json" && filepath.Dir(legacy) == filepath.Dir(os.Getenv("MUSIC_DL_CONFIG_DB")) {
+		if data, readErr := os.ReadFile(legacy); readErr == nil {
+			var values map[string]string
+			if json.Unmarshal(data, &values) == nil && len(values) > 0 {
+				for k, v := range values {
+					if v == "" || verified[k] != v {
+						return nil
+					}
+				}
+				return os.Remove(legacy)
+			}
+		}
+	}
+	return nil
 }

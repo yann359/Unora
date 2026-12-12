@@ -84,6 +84,7 @@ final class SpotifyAuthorizationTests: XCTestCase {
                 XCTAssertTrue(body.contains("grant_type=authorization_code")); XCTAssertTrue(body.contains("code=fixture-code"))
                 return (200, Data(#"{"access_token":"fixture-access","refresh_token":"fixture-refresh","token_type":"Bearer","expires_in":3600,"scope":"playlist-read-private"}"#.utf8))
             }
+            if request.url?.path == "/v1/me/playlists" { return (200, Data(#"{"items":[]}"#.utf8)) }
             XCTAssertEqual(request.url!.absoluteString, "https://api.spotify.com/v1/me")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-access")
             return (200, Data(#"{"id":"fixture-user","display_name":"Test Listener"}"#.utf8))
@@ -93,6 +94,8 @@ final class SpotifyAuthorizationTests: XCTestCase {
         await accounts.connectSpotify()
         XCTAssertEqual(accounts.summary("spotify").connection, .connected)
         XCTAssertEqual(accounts.summary("spotify").account, "Test Listener")
+        XCTAssertTrue(accounts.summary("spotify").detail.contains("个人歌单可读取"))
+        XCTAssertTrue(accounts.summary("spotify").detail.contains("收藏歌曲未授权"))
         XCTAssertEqual(storage.tokens?.refresh, "fixture-refresh")
         XCTAssertEqual(installed, "fixture-access")
         XCTAssertNil(defaults.object(forKey: "refresh_token")); XCTAssertNil(defaults.object(forKey: "access_token"))
@@ -150,6 +153,23 @@ final class SpotifyAuthorizationTests: XCTestCase {
         XCTAssertNil(storage.tokens); XCTAssertTrue(storage.removed)
         XCTAssertTrue(defaults.bool(forKey: "account.spotify.requiresReauth"))
     }
+    func testLibraryAndPlaybackEvidenceAreIndependent() async throws {
+        let (_, oauth) = environment()
+        OAuthProtocol.handler = { request in
+            switch request.url?.path {
+            case "/v1/me/playlists": return (403, Data())
+            case "/v1/me/tracks": return (200, Data(#"{"items":[]}"#.utf8))
+            case "/v1/me/player": return (204, Data())
+            default: throw URLError(.badURL)
+            }
+        }
+        let token = SpotifyTokens(clientID: clientID, access: "fixture", refresh: "fixture", expires: .distantFuture, scopes: SpotifyConfiguration.scopes.joined(separator: " "))
+        let report = try await oauth.accessReport(token)
+        XCTAssertTrue(report.contains("歌单待验证"))
+        XCTAssertTrue(report.contains("收藏歌曲可读取"))
+        XCTAssertTrue(report.contains("无活跃设备"))
+    }
+
     func testMissingClientIDRemainsPendingAndNeverStartsAuthentication() async {
         let (defaults, oauth) = environment(); defaults.set("", forKey: "account.spotify.clientID")
         let accounts = MusicAccounts(storage: MemoryTokenStorage(), oauth: oauth, defaults: defaults, authenticate: { _ in XCTFail("Pending source opened browser"); throw MusicAccountError.configuration }, installSession: { _, _ in XCTFail("Pending source touched bridge") })

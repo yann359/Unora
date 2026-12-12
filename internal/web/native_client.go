@@ -224,7 +224,7 @@ func NativeClientRequestContext(ctx context.Context, raw string) (output string,
 		data, err = nativeSaveSettings(request.Params)
 	case "cookies.get":
 		data = activeAccountCookies(true)
-	case "cookies.save":
+	case "cookies.save", "cookies.migrate":
 		var cookies map[string]string
 		if err = json.Unmarshal(request.Params["cookies"], &cookies); err == nil {
 			for source := range cookies {
@@ -232,8 +232,13 @@ func NativeClientRequestContext(ctx context.Context, raw string) (output string,
 					return "", errors.New("此账号请使用对应的官方授权入口")
 				}
 			}
-			core.CM.SetAll(cookies)
-			core.CM.Save()
+			if request.Action == "cookies.migrate" {
+				if err = core.RetireNativeSessions(cookies); err != nil {
+					return "", err
+				}
+			} else {
+				core.CM.SetAll(cookies)
+			}
 			data = map[string]string{"status": "ok"}
 		}
 	case "local.import":

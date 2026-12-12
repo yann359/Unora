@@ -6,7 +6,7 @@ enum MusicAccountError: LocalizedError, Equatable {
     case configuration, cancelled, timeout, callback, denied, invalidToken, expired, network, service, storage
     var errorDescription: String? {
         switch self {
-        case .configuration: return "请先配置自己的 Spotify Client ID，并在官方后台登记页面显示的回调地址。"
+        case .configuration: return "此版本尚未配置 Spotify 授权，其他音乐来源可正常使用。"
         case .cancelled: return "已取消授权，可以随时重试。"
         case .timeout: return "授权等待超时，请重试。"
         case .callback: return "授权回调校验失败，请重新连接。"
@@ -22,7 +22,7 @@ enum MusicAccountError: LocalizedError, Equatable {
 
 struct SpotifyConfiguration: Equatable {
     static let redirect = "com.guohuiyuan.musicdl.spotify-login://oauth/callback"
-    static let scopes = ["user-read-private", "playlist-read-private", "playlist-read-collaborative"]
+    static let scopes = ["user-read-private", "playlist-read-private", "playlist-read-collaborative", "user-library-read", "user-read-playback-state"]
     let clientID: String
     var isValid: Bool { clientID.range(of: "^[a-fA-F0-9]{32}$", options: .regularExpression) != nil }
 }
@@ -119,6 +119,30 @@ struct SpotifyOAuthClient {
         guard let profile = try? JSONDecoder().decode(SpotifyProfile.self, from: data), !profile.id.isEmpty else { throw MusicAccountError.invalidToken }
         return profile
     }
+    // A successful /me does not imply library or playback access.
+    func accessReport(_ tokens: SpotifyTokens) async throws -> String {
+        let scopes = Set(tokens.scopes.split(separator: " ").map(String.init))
+        func probe(_ path: String, scope: String, playback: Bool = false) async throws -> String {
+            guard scopes.contains(scope) else { return "未授权" }
+            var request = URLRequest(url: URL(string: "https://api.spotify.com/v1/me/" + path)!, timeoutInterval: 6)
+            request.setValue("Bearer " + tokens.access, forHTTPHeaderField: "Authorization")
+            do {
+                let data = try await response(request)
+                if playback && data.isEmpty { return "无活跃设备" }
+                guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "待验证" }
+                if playback { return object["is_playing"] is Bool ? "可读取" : "待验证" }
+                return object["items"] is [Any] ? "可读取" : "待验证"
+            } catch MusicAccountError.expired { throw MusicAccountError.expired }
+            catch is CancellationError { throw CancellationError() }
+            catch { return "待验证" }
+        }
+        async let lists = probe("playlists?limit=1", scope: "playlist-read-private")
+        async let saved = probe("tracks?limit=1", scope: "user-library-read")
+        async let player = probe("player", scope: "user-read-playback-state", playback: true)
+        let result = try await (lists, saved, player)
+        return "个人歌单\(result.0)，收藏歌曲\(result.1)，播放状态\(result.2)。整曲播放需使用 Spotify。"
+    }
+
     private func response(_ request: URLRequest, tokenEndpoint: Bool = false) async throws -> Data {
         let data: Data; let response: URLResponse
         do { (data, response) = try await session.data(for: request) }

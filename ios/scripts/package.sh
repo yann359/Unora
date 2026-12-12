@@ -10,10 +10,14 @@ build_number="${UNORA_BUILD_NUMBER:-$((100 + ${GITHUB_RUN_NUMBER:-12}))}"
 version="$(sed -nE "s/^[[:space:]]+MARKETING_VERSION: '([0-9]+\.[0-9]+\.[0-9]+)'$/\1/p" ios/project.yml)"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build_number" =~ ^[0-9]+$ ]]
 if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then [[ "${GITHUB_REF_NAME:-}" == "ios-v$version" ]]; fi
+if [[ -n "${SPOTIFY_CLIENT_ID:-}" && ! "${SPOTIFY_CLIENT_ID:-}" =~ ^[A-Fa-f0-9]{32}$ ]]; then
+  echo 'Invalid public Spotify client configuration' >&2
+  exit 1
+fi
 xcodegen generate --spec ios/project.yml
 xcodebuild -project ios/MusicDL.xcodeproj -scheme MusicDL -configuration Release \
   -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/build/DerivedData \
-  CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$build_number" UNORA_SOURCE_REVISION="$source_revision" \
+  CODE_SIGNING_ALLOWED=NO SPOTIFY_CLIENT_ID="${SPOTIFY_CLIENT_ID:-}" CURRENT_PROJECT_VERSION="$build_number" UNORA_SOURCE_REVISION="$source_revision" \
   PRODUCT_BUNDLE_IDENTIFIER="${IOS_APP_ID:-com.guohuiyuan.musicdl.nativedesign}" build
 app="$PWD/ios/build/DerivedData/Build/Products/Release-iphoneos/MusicDL.app"
 plist="$app/Info.plist"

@@ -106,6 +106,12 @@ final class AppleMusicBrowserTests: XCTestCase {
         await accounts.refreshAppleSystem()
         XCTAssertEqual(accounts.summary("apple").connection, .connected)
         XCTAssertTrue(accounts.summary("apple").detail.contains("无完整目录播放资格"))
+        XCTAssertEqual(paths.last, "/v1/me/library/songs")
+        XCTAssertTrue(accounts.summary("apple").detail.contains("收藏列表未单独验证"))
+        do {
+            try await accounts.playInSystemMusic(id: "123") { XCTFail("Inactive subscription must not interrupt local playback") }
+            XCTFail("Unexpected playback")
+        } catch { }
     }
 
     func testOriginsAndPKCEValidation() {

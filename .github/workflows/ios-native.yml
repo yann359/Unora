@@ -48,6 +48,8 @@ jobs:
           node --test ios/Tests/native-audio.test.cjs
           python3 -m unittest discover -s ios/Tests -p 'test_ipa_*.py'
       - name: Build native unsigned IPA
+        env:
+          SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
         run: bash ios/scripts/package.sh
       - name: Upload preview and matching source
         uses: actions/upload-artifact@v7.0.2

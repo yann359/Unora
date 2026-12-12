@@ -276,6 +276,14 @@ struct SongActions: View {
                 Button("下载原音质", systemImage: "arrow.down.circle") { model.perform { try await client.enqueueDownload([song]); model.notify("已加入下载任务") } }
             }
             Button("尝试其他音源", systemImage: "arrow.triangle.2.circlepath") { showSourceSwitch = true }
+            if song.source == "apple", model.accounts.appleSystemSummary.connection == .connected {
+                Button("用系统音乐播放", systemImage: "music.note") {
+                    Task {
+                        do { try await model.accounts.playInSystemMusic(id: song.id) { audio.pause() } }
+                        catch { model.notify("系统音乐未能播放，请检查 Apple Music 订阅、歌曲地区和网络。") }
+                    }
+                }
+            }
             if let url = song.officialPlaybackURL {
                 Link(destination: url) { Label("在原平台播放", systemImage: "arrow.up.right.square") }
             }

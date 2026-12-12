@@ -8,20 +8,29 @@ protocol AccountTokenStorage {
 }
 
 struct KeychainAccountStorage: AccountTokenStorage {
+    private let store = DeviceKeychain<SpotifyTokens>(service: "com.guohuiyuan.musicdl.spotify.oauth", account: "pkce-session")
+    func read() throws -> SpotifyTokens? { try store.read() }
+    func write(_ tokens: SpotifyTokens) throws { try store.write(tokens) }
+    func remove() throws { try store.remove() }
+}
+
+struct DeviceKeychain<Value: Codable> {
+    let service: String
+    let account: String
     private var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.guohuiyuan.musicdl.spotify.oauth", kSecAttrAccount as String: "pkce-session"]
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
     }
-    func read() throws -> SpotifyTokens? {
+    func read() throws -> Value? {
         var request = query
         request[kSecReturnData as String] = true; request[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data,
-              let tokens = try? JSONDecoder().decode(SpotifyTokens.self, from: data) else { throw MusicAccountError.storage }
+              let tokens = try? JSONDecoder().decode(Value.self, from: data) else { throw MusicAccountError.storage }
         return tokens
     }
-    func write(_ tokens: SpotifyTokens) throws {
+    func write(_ tokens: Value) throws {
         let data = try JSONEncoder().encode(tokens)
         let attributes: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)

@@ -47,7 +47,7 @@ struct AccountDetailScreen: View {
             if source.id == "apple" { appleControls }
             else if source.id == "spotify" { spotifyControls }
             else { legacyControls }
-            if source.userPlaylists && source.id != "apple" {
+            if source.userPlaylists && source.id != "apple" && (source.id == "spotify" ? summary.connection == .connected : canDisconnect) {
                 Section { NavigationLink("同步个人歌单") { UserPlaylistsScreen(initialSource: source.id) } }
             }
             if canDisconnect {
@@ -60,7 +60,12 @@ struct AccountDetailScreen: View {
                 guard !client.isOfflinePreview else { return }
                 if source.id == "apple" { await accounts.refreshApple() }
                 else if source.id == "spotify", accounts.spotifyConfigured { await accounts.restoreSpotify() }
-                else if source.id != "spotify" { try? await client.loadCookies() }
+                else if source.id != "spotify" {
+                    do {
+                        try await client.loadCookies()
+                        if canDisconnect && source.userPlaylists { await accounts.validateLegacy(source: source.id, client: client) }
+                    } catch { model.notify("无法读取本机授权，请解锁设备后重试。") }
+                }
             }
             .onChange(of: phase) { _, value in
                 if value == .active && !client.isOfflinePreview {
@@ -149,8 +154,8 @@ struct AccountDetailScreen: View {
             Section("官方浏览器授权") {
                 if summary.connection == .authorizing { Button("取消授权") { accounts.cancelSpotify() } }
                 else {
-                    Button(summary.connection == .connected ? "重新授权 Spotify" : "连接 Spotify") { if accounts.spotifyConfigured { Task { await accounts.connectSpotify() } } else { configuringSpotify = true } }
-                        .disabled(client.isOfflinePreview)
+                    Button(summary.connection == .connected ? "重新授权 Spotify" : "连接 Spotify") { Task { await accounts.connectSpotify() } }
+                        .disabled(client.isOfflinePreview || !accounts.spotifyConfigured)
                     if accounts.spotifyConfigured { Button(checking ? "正在验证…" : "验证连接") {
                         checking = true
                         Task {
@@ -161,7 +166,7 @@ struct AccountDetailScreen: View {
                     }.disabled(client.isOfflinePreview || checking) }
                 }
                 if !accounts.spotifyConfigured {
-                    Text("待配置。可先使用其他音乐来源；Spotify 开发模式对应用所有者有 Premium 资格要求，暂不配置不会影响其他功能。")
+                    Text("可继续使用其他来源。此版本需要开发者先启用 Spotify 登录。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Link("在 Spotify 管理应用授权", destination: URL(string: "https://www.spotify.com/account/apps/")!)
@@ -182,21 +187,27 @@ struct AccountDetailScreen: View {
     }
     private var legacyControls: some View {
         Group {
-            Section("现有账号连接") {
-                if source.id == "qq" {
-                    Text("Unora 尚未取得 QQ 音乐合作应用标识，当前无法发起官方扫码授权。已有本人合法凭证时，可以验证歌单读取能力。")
+            Section("账号连接") {
+                if client.qrSources.contains(source.id) {
+                    NavigationLink(canDisconnect ? "重新扫码授权" : "扫码或本机授权") { QRLoginScreen(source: source.id, name: source.name) }
+                    Text("请在官方客户端确认。兼容扫码受平台支持范围影响，确认后会单独检查可读取的数据。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(source.id == "qq" ? "此版本未取得 QQ 音乐合作授权，暂不支持官方登录。仍可使用公开搜索。" :
+                         source.id == "kuwo" ? "酷我暂未提供可验证的账号与个人歌单连接。可继续使用公开音乐服务。" :
+                         "该来源暂未开放可用的应用内授权。")
                 }
                 Button("验证连接") { Task { await accounts.validateLegacy(source: source.id, client: client) } }
-                    .disabled(summary.connection == .authorizing)
-                if client.qrSources.contains(source.id) {
-                    NavigationLink("兼容扫码登录（原项目）") { QRLoginScreen(source: source.id, name: source.name) }
+                    .disabled(!canDisconnect || !source.userPlaylists || summary.connection == .authorizing || client.isOfflinePreview)
+                if canDisconnect {
+                    Text("歌单可读不代表收藏或会员播放资格。歌曲可用性在实际播放时检查。").font(.caption).foregroundStyle(.secondary)
                 }
-                NavigationLink("手动配置（兼容旧版）") { CookieScreen(source: source) }
             }
-            if source.id != "qq" { Section {
-                Text(source.id == "soda" ? "尚未确认可供此应用使用的汽水官方第三方授权接口；原项目的扫码暂不可用。保留既有凭证能力与音乐功能，不将抖音登录当作汽水音乐授权。" : "当前扫码沿用开源项目接口。尚未确认面向此应用、已获接入资格的官方音乐 OAuth，不把兼容扫码标为官方开放授权；无需向本 App 提供平台密码。")
-                    .font(.caption).foregroundStyle(.secondary)
-            } }
+            Section {
+                DisclosureGroup("高级设置") {
+                    NavigationLink("管理旧版授权") { CookieScreen(source: source) }
+                }
+            }
         }
     }
 }

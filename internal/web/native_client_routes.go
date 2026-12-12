@@ -142,16 +142,7 @@ func nativeJSONRoute(action string, params map[string]json.RawMessage) (interfac
 		path = "/api/downloads/records"
 		query.Set("page", strconv.Itoa(max(1, nativeInt(params, "page", 1))))
 	case "qr.create", "qr.check":
-		source := nativeString(params, "source")
-		if !nativeMembership(source, coreQRLoginSources()) {
-			return nil, errors.New("unsupported QR login source")
-		}
-		path = "/qr_login/" + url.PathEscape(source)
-		if action == "qr.create" {
-			method = http.MethodPost
-		} else {
-			query.Set("key", nativeString(params, "key"))
-		}
+		return nativeLoginQR(nativeString(params, "source"), nativeString(params, "key"), action == "qr.create")
 	case "ai.index":
 		path = "/api/ai/index"
 	case "ai.state":
@@ -201,6 +192,9 @@ func coreQRLoginSources() []string {
 		if id != "qq" && id != "qq_wx" {
 			allowed = append(allowed, id)
 		}
+	}
+	if core.GetQRLoginCreateFunc("soda") != nil && core.GetQRLoginCheckFunc("soda") != nil && !nativeMembership("soda", allowed) {
+		allowed = append(allowed, "soda")
 	}
 	return allowed
 }

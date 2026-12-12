@@ -78,6 +78,9 @@ func (m *CookieManager) Load() {
 }
 
 func (m *CookieManager) Save() {
+	if runtime.GOOS == "ios" {
+		return
+	}
 	if err := ensureConfigDB(); err != nil {
 		return
 	}

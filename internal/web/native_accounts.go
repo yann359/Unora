@@ -45,7 +45,16 @@ func nativeValidateLegacyAccount(params map[string]json.RawMessage) interface{} 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	count, err := nativeSourcePool(source).run(ctx, nativeProviderKey("account", source), func() (interface{}, error) { rows, err := fn(1, 1); return len(rows), err })
+	count, err := nativeSourcePool(source).run(ctx, nativeProviderKey("account", source), func() (interface{}, error) {
+		rows, err := fn(1, 1)
+		n := 0
+		for _, row := range rows {
+			if strings.TrimSpace(row.ID) != "" && strings.TrimSpace(row.Name) != "" {
+				n++
+			}
+		}
+		return n, err
+	})
 	status := "unverified"
 	if n, ok := count.(int); err == nil && ok && n > 0 {
 		status = "playlists_readable"

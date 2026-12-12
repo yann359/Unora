@@ -603,3 +603,32 @@ func TestWebAuthSettingsDefaultAndPersist(t *testing.T) {
 		t.Fatalf("normalized Username = %q, want %q", got.Username, DefaultWebAuthUsername)
 	}
 }
+
+func TestNativeSessionMigrationPreservesOtherRows(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MUSIC_DL_CONFIG_DB", filepath.Join(dir, "test.db"))
+	legacy := filepath.Join(dir, "cookies.json")
+	t.Setenv("MUSIC_DL_COOKIE_FILE", legacy)
+	resetConfigStateForTest()
+	t.Cleanup(resetConfigStateForTest)
+	if err := os.WriteFile(legacy, []byte(`{"qq":"old","netease":"safe"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	CM.Load()
+	if err := RetireNativeSessions(map[string]string{"qq": "wrong", "netease": "safe"}); err != nil {
+		t.Fatal(err)
+	}
+	resetConfigStateForTest()
+	CM.Load()
+	if CM.Get("qq") != "old" || CM.Get("netease") != "" {
+		t.Fatal("unsafe migration")
+	}
+	if err := RetireNativeSessions(map[string]string{"qq": "old"}); err != nil {
+		t.Fatal(err)
+	}
+	resetConfigStateForTest()
+	CM.Load()
+	if len(CM.GetAll()) != 0 {
+		t.Fatal("legacy credentials resurrected")
+	}
+}

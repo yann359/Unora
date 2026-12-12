@@ -1,5 +1,21 @@
 # Unora 开发交接
 
+## 1.3.0 · 音乐账号连接专项
+
+基于 1.2.0 Build 119 和主线 cbb5408，保留 SwiftUI、原生播放队列、用户库、Bundle ID 与兼容来源。目标是缩短授权路径、验证实权、降低误报及本地凭证泄露风险。未新增公共登录服务，不缓存整曲。
+
+### 方案与实测
+
+- 原生扫码从会自动写库的 Web 路由改为直接调用受限的 Go 适配器。校验来源、HTTPS 主机、时效和当前会话，拒绝空凭证、重复确认和跨会话回包。仅透传必要结果。iOS 优先尝试 Universal Link，平台不接管时提供官方网页与另一设备扫码提示。回到前台继续轮询。需要额外验证时请使用官方客户端，不收集密码和短信验证码。
+- iOS 使用设备专属 Keychain 存储兼容会话，SwiftUI 只持有变更指纹。旧版记录在写入并回读成功后按来源和值精确清理，防止旧文件重新导入。只有完全吻合时才移除应用目录的旧 cookies.json。旧备份、未匹配历史数据和 SQLite 已释放页未做物理清除。更换签名团队可能需要重新授权。未接入新的云同步。
+- Apple 原生验证地区、个人歌单、资料库歌曲与订阅，歌曲菜单明确选择后再核对曲目 ID 和播放参数，由系统音乐接手。Spotify 保留官方 PKCE、ASWebAuthenticationSession 回调、状态校验和令牌刷新。恢复时遇到 401 尝试一次刷新。登录后分别读取歌单、已收藏歌曲和播放状态。无设备或状态可读都不能证明整曲可播。开发者可使用仓库变量 SPOTIFY_CLIENT_ID 注入自己的公开标识。查验时变量未配置，发行包不能开箱连接 Spotify。
+- Windows 实际向四个已接入来源申请二维码，仅检查来源、有效期、HTTPS 和主机，未扫描或授权。网易云 music.163.com、酷狗 h5.kugou.com、汽水 bff-pc.qishui.com、B 站 account.bilibili.com 均返回有效会话。未访问真实用户账号。QQ 缺少自有授权标识，酷我依赖明确返回不支持个人歌单。详见[分平台验证记录](docs/music-account-connection-matrix.md)。
+- 本地回归覆盖旧凭证迁移、凭证空值、扫码重放、来源冲突、过期、非允许域名、已有账号和启动。Go 全仓测试及核心 vet、12 项 Node 测试与 7 项 IPA 脚本测试通过。新增 Swift 回归覆盖部分授权、空设备、无订阅不暂停本地播放。下一步需使用同签名真机检查钥匙串升级、单机跳转、扫码确认、登录撤销及订阅播放。
+
+### 上游与许可
+
+核对 [go-music-dl 扫码路由](https://github.com/guohuiyuan/go-music-dl/blob/60d3bc95/internal/web/qr_login.go) 的自动持久化、[Folia 会话仓库](https://github.com/chthollyphile/folia-major/blob/d8f4d9e1/sources/qq/main/qqAuthSessionRepository.cjs) 的加密和过期处理、[QQ 账号会话](https://github.com/yakult-green-tea/qq-music-api/blob/6262cf02/src/services/auth/sessionState.ts) 的身份和状态分离、[汽水桌面桥接](https://github.com/2706521883-lgtm/folia-qishui/blob/main/electron/qishui/qishui-qr-login.js) 的扫码确认流程。QQ 项目为 MIT，其余三项为 AGPL-3.0。沿用本项目已有依赖及源码公开、许可附件流程，未复制上游登录实现、客户端身份或桌面会话。代码许可不授予平台接入资格。[MusicKit](https://developer.apple.com/documentation/musickit/systemmusicplayer) · [Spotify PKCE](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow) · [播放状态](https://developer.spotify.com/documentation/web-api/reference/get-information-about-the-users-current-playback)
+
 ## 1.2.0 · Build 119 · 搜索精度与录音聚合
 
 [正式 Release](https://github.com/yann359/Unora/releases/tag/ios-v1.2.0) · [未签名 IPA](https://github.com/yann359/Unora/releases/download/ios-v1.2.0/Unora-v1.2.0-Build119.ipa) · [正式构建](https://github.com/yann359/Unora/actions/runs/48949592054)

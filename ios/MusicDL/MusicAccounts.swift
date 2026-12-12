@@ -55,7 +55,7 @@ final class MusicAccounts: ObservableObject {
         spotifyClientID = defaults.string(forKey: "account.spotify.clientID") ?? (Bundle.main.object(forInfoDictionaryKey: "SpotifyClientID") as? String ?? "")
         appleSubscription = self.appleBrowser.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         if !SpotifyConfiguration(clientID: spotifyClientID).isValid {
-            summaries["spotify"] = MusicAccountSummary(connection: .unavailable, detail: "待配置：需要自己的公开 Client ID。Spotify 开发模式对应用所有者有 Premium 要求；未配置不会影响其他音乐来源。")
+            summaries["spotify"] = MusicAccountSummary(connection: .unavailable, detail: "此版本尚未启用 Spotify 登录，其他音乐来源可正常使用。")
         }
     }
     var usesAppleBrowser: Bool { defaults.string(forKey: "account.apple.mode") == "browser" }
@@ -118,14 +118,30 @@ final class MusicAccounts: ObservableObject {
         guard summary("spotify").connection != .authorizing else { return }
         let expected = generation
         do {
-            guard let stored = try storage.read() else { return }
+            guard let stored = try storage.read() else {
+                if spotifyConfigured && tokens != nil {
+                    tokens = nil
+                    try await installSession("", Date(timeIntervalSince1970: 0))
+                    if expected == generation { summaries["spotify"] = MusicAccountSummary(detail: "本机授权已移除，请重新连接。") }
+                }
+                return
+            }
             guard stored.clientID == spotifyClientID, !stored.refresh.isEmpty else { throw MusicAccountError.expired }
             tokens = stored
             try await prepareSpotifySession()
-            guard let current = tokens else { return }
-            let profile = try await oauth.profile(tokens: current)
-            guard generation == expected else { return }
-            summaries["spotify"] = connectedSpotify(profile, tokens: current)
+            guard var current = tokens else { return }
+            let profile: SpotifyProfile
+            do { profile = try await oauth.profile(tokens: current) }
+            catch MusicAccountError.expired {
+                guard generation == expected else { return }
+                try await prepareSpotifySession(force: true)
+                guard let refreshed = tokens else { return }
+                current = refreshed
+                profile = try await oauth.profile(tokens: current)
+            }
+            let report = try await oauth.accessReport(current)
+            guard generation == expected, current == tokens else { return }
+            summaries["spotify"] = connectedSpotify(profile, report: report)
         } catch {
             guard generation == expected else { return }
             await spotifyFailure(error)
@@ -154,13 +170,14 @@ final class MusicAccounts: ObservableObject {
             let code = try pkce.code(from: callback)
             let issued = try await oauth.exchange(code: code, pkce: pkce, config: config)
             let profile = try await oauth.profile(tokens: issued)
+            let report = try await oauth.accessReport(issued)
             guard generation == expected, !Task.isCancelled else { return }
             try storage.write(issued)
             defaults.set(false, forKey: "account.spotify.requiresReauth")
             tokens = issued
             try await installSession(issued.access, issued.expires)
             guard generation == expected else { return }
-            summaries["spotify"] = connectedSpotify(profile, tokens: issued)
+            summaries["spotify"] = connectedSpotify(profile, report: report)
         } catch {
             guard generation == expected else { return }
             if prior.connection == .connected, tokens == previousTokens {
@@ -218,10 +235,8 @@ final class MusicAccounts: ObservableObject {
             return false
         }
     }
-    private func connectedSpotify(_ profile: SpotifyProfile, tokens: SpotifyTokens) -> MusicAccountSummary {
-        let privatePlaylists = tokens.scopes.split(separator: " ").contains("playlist-read-private")
-        return MusicAccountSummary(connection: .connected,
-            detail: "官方账号接口已验证。" + (privatePlaylists ? "已获得私有歌单读取授权。" : "未获得私有歌单读取授权。") + "实际 API 能力仍受应用模式及账号资格限制；授权不提供整曲下载权限。",
+    private func connectedSpotify(_ profile: SpotifyProfile, report: String) -> MusicAccountSummary {
+        MusicAccountSummary(connection: .connected, detail: "账号已验证。" + report,
             account: profile.displayName?.isEmpty == false ? profile.displayName : profile.id,
             avatar: profile.images?.first?.url.flatMap { $0.scheme == "https" ? $0 : nil })
     }
@@ -266,11 +281,16 @@ final class MusicAccounts: ObservableObject {
             guard expected == appleGeneration else { return }
             let library = try await readNativeApple("/v1/me/library/playlists?limit=1")
             guard case .array = library["data"] else { throw AppleBrowserError.response }
+            let songs = try? await readNativeApple("/v1/me/library/songs?limit=1")
+            let songsVerified: Bool
+            if let songs, case .array = songs["data"] { songsVerified = true } else { songsVerified = false }
             let subscription = try? await nativeApple.catalogPlayback()
             guard expected == appleGeneration else { return }
             defaults.set(true, forKey: "account.apple.verified")
             summaries["apple-system"] = MusicAccountSummary(connection: .connected,
-                detail: "原生 MusicKit 用户服务已独立验证，地区：\(storefront["id"].stringValue.uppercased())。" + "个人歌单接口已验证。" + (subscription.map { $0 ? "可播放订阅目录。" : "当前无完整目录播放资格。" } ?? "订阅状态暂时无法确认。") + "现有播放器与 DRM 访问方式保持原样；浏览器连接不授予原生完整播放权限。")
+                detail: "MusicKit 已验证（\(storefront["id"].stringValue.uppercased())）。个人歌单可读取。" +
+                    (songsVerified ? "资料库歌曲可读取，收藏列表未单独验证。" : "资料库歌曲和收藏待验证。") +
+                    (subscription.map { $0 ? "具有目录播放资格，可从歌曲菜单使用系统音乐播放。" : "当前无完整目录播放资格。" } ?? "订阅状态待验证。"))
         } catch {
             guard expected == appleGeneration else { return }
             let ns = error as NSError
@@ -293,6 +313,24 @@ final class MusicAccounts: ObservableObject {
             }
         }
     }
+    // Hand off only on an explicit user action. Never export DRM media to AVPlayer.
+    func playInSystemMusic(id: String, pauseLocal: () -> Void) async throws {
+        let expected = appleGeneration
+        guard appleSystemSummary.connection == .connected, nativeApple.status() == .authorized,
+              !id.isEmpty, id.allSatisfy({ $0.isASCII && $0.isNumber }),
+              try await nativeApple.catalogPlayback() else { throw NativeError.message("请检查 Apple Music 授权与订阅。") }
+        let request = MusicCatalogResourceRequest<MusicKit.Song>(matching: \.id, equalTo: MusicItemID(id))
+        let response = try await request.response()
+        guard let track = response.items.first, track.id.rawValue == id, track.playParameters != nil,
+              expected == appleGeneration, appleSystemSummary.connection == .connected, !Task.isCancelled else {
+            throw NativeError.message("该歌曲在当前账号或地区无法使用系统音乐播放。")
+        }
+        pauseLocal()
+        let player = SystemMusicPlayer.shared
+        player.queue = [track]
+        try await player.play()
+    }
+
     func disconnectApple() async {
         appleGeneration += 1; defaults.set(false, forKey: "account.apple.enabled")
         summaries["apple-system"] = MusicAccountSummary(detail: "已停止本 App 的原生 MusicKit 访问。系统权限需在设置中撤销，不会退出设备 Apple 账号。")

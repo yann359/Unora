@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CoreImage.CIFilterBuiltins
 
 struct ProfileScreen: View {
@@ -87,18 +88,20 @@ struct CookieScreen: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
-                Button(saving ? "正在保存…" : "保存凭证") { save(value) }.disabled(saving)
+                Button(saving ? "正在保存…" : "保存凭证") { save(value) }.disabled(saving || value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("清除这个音源的凭证", role: .destructive) { clearing = true }
             }
         }.navigationTitle(source.name).navigationBarTitleDisplayMode(.inline)
-            .task { try? await client.loadCookies(); value = client.cookies[source.id] ?? "" }
+            .task { try? await client.loadCookies() }
             .confirmationDialog("清除\(source.name)凭证？", isPresented: $clearing, titleVisibility: .visible) { Button("清除", role: .destructive) { save("") } }
     }
     private func save(_ text: String) {
         saving = true
         Task {
             defer { saving = false }
-            do { try await client.saveCookies([source.id: text]); value = text; model.notify("已保存账号配置") }
+            do { try await client.saveCookies([source.id: text]); value = ""
+                if !text.isEmpty { await model.accounts.validateLegacy(source: source.id, client: client) }
+                model.notify(text.isEmpty ? "已断开" : model.accounts.summary(source.id).detail) }
             catch { model.notify(error.localizedDescription) }
         }
     }
@@ -109,6 +112,10 @@ struct QRLoginScreen: View {
     let name: String
     @EnvironmentObject private var client: NativeClient
     @EnvironmentObject private var model: AppModel
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dismiss) private var dismiss
+    @State private var foreground = false
+    @State private var showBrowser = false
     @State private var session: NativeQRSession?
     @State private var message = "正在创建登录二维码…"
     @State private var retry = 0
@@ -118,32 +125,75 @@ struct QRLoginScreen: View {
             if let session, let image = Self.qrImage(session.url) {
                 Image(uiImage: image).interpolation(.none).resizable().frame(width: 240, height: 240).padding(20).background(.white, in: RoundedRectangle(cornerRadius: 24))
                 Text("使用\(name)官方客户端扫码").font(.headline)
-                if let url = URL(string: session.url), ["https", "http"].contains(url.scheme ?? "") { Link("打开官方登录链接", destination: url).font(.subheadline) }
+                if let url = URL(string: session.url), url.scheme == "https" {
+                    Button("在这台 iPhone 上打开") {
+                        UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in
+                            if !opened && self.session?.key == session.key { showBrowser = true; message = "平台未接管此链接。可用另一台设备扫码，或在官方 App 支持时从相册识别截图。请勿分享二维码。" }
+                        }
+                    }.buttonStyle(.borderedProminent)
+                    if showBrowser { Link("通过平台网页继续", destination: url).font(.subheadline) }
+                }
+                Text("确认后回到 Unora，自动检查授权。请勿向他人发送登录码。").font(.caption).foregroundStyle(.secondary)
             } else { Image(systemName: "qrcode").font(.system(size: 80, weight: .ultraLight)).foregroundStyle(.secondary) }
             Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 30)
-            Button("重新获取二维码") { session = nil; retry += 1 }.buttonStyle(.bordered)
+            Button("重新获取二维码") { session = nil; showBrowser = false; message = "正在创建登录二维码…"; retry += 1 }.buttonStyle(.bordered)
             Spacer()
         }.frame(maxWidth: .infinity).navigationTitle("扫码登录").navigationBarTitleDisplayMode(.inline)
+            .onChange(of: phase, initial: true) { _, state in foreground = state == .active }
             .task(id: retry) {
                 do {
                     let created = try await client.createQR(source: source)
-                    guard !Task.isCancelled else { return }; session = created; message = "等待扫码并在官方客户端确认"
-                    for _ in 0..<90 {
+                    try Task.checkCancellation()
+                    guard created.source == source, !created.key.isEmpty else { throw MusicAccountError.invalidToken }
+                    session = created
+                    message = "等待确认"
+                    let expiry = Date(timeIntervalSince1970: Double(created.expiresAt ?? 0))
+                    var failures = 0
+                    while Date() < expiry {
                         try await Task.sleep(nanoseconds: 2_000_000_000)
-                        let result = try await client.checkQR(source: source, key: created.key)
-                        guard !Task.isCancelled else { return }
-                        message = result.message ?? result.status
-                        if ["authorized", "success", "confirmed"].contains(result.status) {
-                            try await client.loadCookies()
-                            await model.accounts.validateLegacy(source: source == "qq_wx" ? "qq" : source, client: client)
-                            model.notify("账号凭证已更新，连接结果请查看账号详情")
+                        guard foreground, Date() < expiry else { continue }
+                        let result: NativeQRResult
+                        do { result = try await client.checkQR(source: source, key: created.key) }
+                        catch {
+                            try Task.checkCancellation()
+                            failures += 1
+                            if failures >= 3 { throw error }
+                            message = "网络暂时不可用，正在重试…"
+                            continue
+                        }
+                        failures = 0
+                        try Task.checkCancellation()
+                        guard result.source == source, result.key == created.key, session?.key == created.key, Date() < expiry else { break }
+                        if result.status == "success" {
+                            guard let value = result.cookie, !value.isEmpty else { throw MusicAccountError.invalidToken }
+                            session = nil
+                            message = "正在安全保存并验证账号…"
+                            try await client.saveCookies([source: value])
+                            await model.accounts.validateLegacy(source: source, client: client)
+                            try Task.checkCancellation()
+                            model.notify(model.accounts.summary(source).detail)
+                            dismiss()
                             return
                         }
-                        if ["expired", "failed", "error", "cancelled"].contains(result.status) { session = nil; return }
+                        if result.status == "scanned" { message = "已扫码，请在官方客户端确认" }
+                        if result.status == "waiting", result.message != nil {
+                            message = "平台繁忙，稍后自动检查"
+                            try await Task.sleep(nanoseconds: 6_000_000_000)
+                        }
+                        if !["scanned", "waiting"].contains(result.status) {
+                            session = nil
+                            message = result.message ?? "授权未完成或登录码已过期，请重试。"
+                            return
+                        }
                     }
                     session = nil
                     message = "二维码已过期，请重新获取"
-                } catch is CancellationError { } catch { message = "暂时无法完成兼容扫码，请检查网络或稍后重试。" }
+                } catch is CancellationError { }
+                catch {
+                    guard !Task.isCancelled else { return }
+                    session = nil
+                    message = (error as? MusicAccountError)?.localizedDescription ?? "暂时无法完成扫码，请检查网络或稍后重试。"
+                }
             }
     }
     private static func qrImage(_ text: String) -> UIImage? {
