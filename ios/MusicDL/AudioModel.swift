@@ -12,8 +12,11 @@ struct Song: Codable, Equatable {
     var albumID: String? = nil
     var link: String? = nil
     var isVIP: Bool? = nil
+    var bitrate: Int? = nil
+    // Search mappings are session-only. Library, favorites and queue snapshots keep their original schema.
+    var alternatives: [Song] = []
     private enum CodingKeys: String, CodingKey {
-        case id, source, name, artist, album, cover, duration, extra, link
+        case id, source, name, artist, album, cover, duration, extra, link, bitrate
         case albumID = "album_id", isVIP = "is_vip"
     }
     var key: String { source + ":" + id + ":" + extra }
@@ -74,6 +77,35 @@ enum GoBridge {
         return queue
     }()
 
+    private struct RankRequest: Encodable {
+        struct Params: Encodable {
+            let q: String
+            let songs: [Song]
+            let latency: [String: Int]
+        }
+        let action = "search.rank"
+        let params: Params
+    }
+
+    static func rankedSongs(_ songs: [Song], query: String, latency: [String: Int]) async throws -> [Song] {
+        guard songs.count > 1 else { return songs }
+        try Task.checkCancellation()
+        let request = RankRequest(params: .init(q: query, songs: songs, latency: latency))
+        let input = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+        let response = try await call { input.withCString { MusicDLRequest(UnsafeMutablePointer(mutating: $0)) } }
+        try Task.checkCancellation()
+        struct Groups: Decodable { let data: [[Int]] }
+        let groups = try JSONDecoder().decode(Groups.self, from: response).data
+        guard groups.allSatisfy({ !$0.isEmpty }), groups.flatMap({ $0 }).sorted() == Array(songs.indices) else {
+            throw NativeError.message("搜索结果暂时无法整理")
+        }
+        return groups.map { indices in
+            var song = songs[indices[0]]
+            song.alternatives = indices.dropFirst().map { songs[$0] }
+            return song
+        }
+    }
+
     static func start(root: String) async throws -> URL {
         let data = try await call { root.withCString { MusicDLStart(UnsafeMutablePointer(mutating: $0)) } }
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: String],
@@ -85,7 +117,13 @@ enum GoBridge {
 
     static func resolve(_ song: Song, fallback: Bool) async throws -> AssetDescriptor {
         if !fallback && song.source == "spotify" { try await MusicAccounts.shared.prepareSpotifySession() }
-        let encoded = String(decoding: try JSONEncoder().encode(song), as: UTF8.self)
+        var data = try JSONEncoder().encode(song)
+        if fallback && !song.alternatives.isEmpty {
+            var object = try JSONDecoder().decode([String: JSONValue].self, from: data)
+            object["alternatives"] = try .encoded(Array(song.alternatives.prefix(12)))
+            data = try JSONEncoder().encode(object)
+        }
+        let encoded = String(decoding: data, as: UTF8.self)
         do { return try await resolveRequest(encoded, fallback: fallback) }
         catch {
             guard !fallback, song.source == "spotify", error.localizedDescription.contains("Spotify API HTTP 401") else { throw error }

@@ -24,6 +24,20 @@ final class NativeBridgeIntegrationTests: XCTestCase {
         try await client.deleteCollection(id: collection.id)
         XCTAssertFalse(client.collections.contains { $0.id == collection.id })
 
+        // Same recording across two catalogs, plus a separate concert performance.
+        let recording = Song(id: "audio-1", source: "qq", name: "远山", artist: "林海", album: "原野", cover: "", duration: 223, extra: "{}")
+        var peer = recording
+        peer.id = "audio-2"
+        peer.source = "kugou"
+        var concert = peer
+        concert.name = "远山 (Live)"
+        concert.id = "concert"
+        let ranked = try await GoBridge.rankedSongs([concert, peer, recording], query: "yuanshan", latency: [:])
+        XCTAssertEqual(ranked.count, 2)
+        let studio = try XCTUnwrap(ranked.first)
+        XCTAssertEqual(Set(([studio] + studio.alternatives).map(\.id)), Set(["audio-1", "audio-2"]))
+        XCTAssertTrue(try JSONDecoder().decode(Song.self, from: JSONEncoder().encode(studio)).alternatives.isEmpty)
+
         // Real public provider responses through the exact Swift -> C ABI -> Go path.
         // No fixture transport participates in these timing measurements.
         var cold = NativeSearchResult(), warm = NativeSearchResult()
@@ -43,11 +57,12 @@ final class NativeBridgeIntegrationTests: XCTestCase {
         XCTAssertGreaterThan(warm.cachedSources, 0)
         // Only a source actually served from the cache promises identical results.
         var verifiedCache = false
-        for source in Set(warm.songs.map(\.source)).sorted() {
+        let allWarm = warm.songs.flatMap { [$0] + $0.alternatives }
+        for source in Set(allWarm.map(\.source)).sorted() {
             var replay = NativeSearchResult()
             try await client.searchProgressively(query: "周杰伦 晴天", type: "song", sources: [source]) { replay = $0 }
             if replay.cachedSources == 1 {
-                XCTAssertEqual(Set(warm.songs.filter { $0.source == source }.map(\.key)), Set(replay.songs.map(\.key)))
+                XCTAssertEqual(Set(allWarm.filter { $0.source == source }.map(\.key)), Set(replay.songs.flatMap { [$0] + $0.alternatives }.map(\.key)))
                 verifiedCache = true
             }
         }

@@ -35,14 +35,14 @@ final class SearchSession: ObservableObject {
             let started = Date()
             var firstResult = false
             do {
-                if debounce { try await Task.sleep(nanoseconds: 450_000_000) }
+                if debounce { try await Task.sleep(nanoseconds: 300_000_000) }
                 try Task.checkCancellation()
                 self.waitingForDebounce = false
                 try await client.searchProgressively(query: term, type: kind, sources: sources, refresh: refresh) { [weak self] value in
                     guard let self, self.generation == token, !Task.isCancelled else { return }
                     self.result = value
                     if !value.songs.isEmpty || !value.playlists.isEmpty {
-                        self.phase = .partial
+                        if self.phase != .partial { self.phase = .partial }
                         if !firstResult {
                             firstResult = true
                             self.diagnostics.info("event=first-result generation=\(token) songs=\(value.songs.count) collections=\(value.playlists.count)")
@@ -54,7 +54,7 @@ final class SearchSession: ObservableObject {
                 }
                 guard generation == token, !Task.isCancelled else { return }
                 let value = result ?? NativeSearchResult()
-                result = value
+                if result == nil { result = value }
                 if !value.songs.isEmpty || !value.playlists.isEmpty { phase = .complete }
                 else if !value.errors.isEmpty {
                     phase = .failed

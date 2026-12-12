@@ -16,6 +16,7 @@ require (
 	github.com/guohuiyuan/music-lib v1.1.2-0.20261109063824-af5e6d8e0479
 	github.com/jchv/go-webview2 v0.0.0-20260205173254-56598839c808
 	github.com/liuzl/gocc v0.0.0-20231231122217-0372e1059ca5
+	github.com/mozillazg/go-pinyin v0.21.0
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/crypto v0.53.0
 	golang.org/x/sys v0.46.0

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -168,7 +169,7 @@ func searchRecordingCandidates(ctx context.Context, original model.Song, identit
 		})
 		seen := make(map[string]bool)
 		for _, song := range songs[:min(25, len(songs))] {
-			if song.ID == "" || seen[song.ID] || (song.IsVIP && core.CM.Get(source) == "") {
+			if song.ID == "" || seen[song.ID] || song.Extra["is_playable"] == "false" || (song.IsVIP && core.CM.Get(source) == "") {
 				continue
 			}
 			seen[song.ID] = true
@@ -213,4 +214,39 @@ func resolveAndProbe(ctx context.Context, song model.Song) (nativeAsset, error) 
 	}
 	// AVFoundation still determines whether the actual stream plays.
 	return asset, nil
+}
+
+// Search rows retain source identities in memory. Recheck identity and current
+// entitlement before spending the wider fallback search budget.
+func resolveSearchAlternatives(ctx context.Context, original model.Song, raw string) (nativeAsset, error) {
+	var payload struct {
+		Alternatives []json.RawMessage `json:"alternatives"`
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return nativeAsset{}, err
+	}
+	identity := identifyRecording(original)
+	seen := map[string]bool{original.Source: true}
+	budget, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	for _, row := range payload.Alternatives[:min(12, len(payload.Alternatives))] {
+		song, err := decodeNativeSong(string(row))
+		if err != nil || seen[song.Source] || !core.IsMusicPlatform(song.Source) || isLocalMusicSource(song.Source) || song.Source == "apple" || song.Source == "spotify" {
+			continue
+		}
+		if song.IsVIP && core.CM.Get(song.Source) == "" || song.Extra["is_playable"] == "false" || !sameSearchRecording(identity, identifyRecording(*song)) {
+			continue
+		}
+		seen[song.Source] = true
+		attempt, stop := context.WithTimeout(budget, 2*time.Second)
+		asset, err := resolveAndProbe(attempt, *song)
+		stop()
+		if err == nil && ctx.Err() == nil {
+			return asset, nil
+		}
+		if budget.Err() != nil {
+			break
+		}
+	}
+	return nativeAsset{}, errors.New("no playable search alternative")
 }

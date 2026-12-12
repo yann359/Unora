@@ -23,7 +23,7 @@ type recordingIdentity struct {
 func identifyRecording(song model.Song) recordingIdentity {
 	key := recordingIdentity{
 		title: core.SearchMatchText(song.Name), artist: core.SearchMatchText(song.Artist),
-		album: core.SearchMatchText(song.Album), version: nativeVersionSignature(&song),
+		album: core.SearchMatchText(singleSuffix.ReplaceAllString(song.Album, "")), version: nativeVersionSignature(&song),
 		duration: song.Duration,
 	}
 	for name, value := range song.Extra {
@@ -47,6 +47,8 @@ func identifyRecording(song model.Song) recordingIdentity {
 // A release ID or an artist ID is never a substitute for a recording ID.
 func scoreRecording(left, right recordingIdentity) float64 {
 	if left.version != right.version ||
+		(left.title != "" && left.title == right.title && left.artist != "" && right.artist != "" && left.artist != right.artist) ||
+		(left.version != "" && left.album != "" && right.album != "" && left.album != right.album && (left.isrc == "" || left.isrc != right.isrc) && (left.mbid == "" || left.mbid != right.mbid)) ||
 		(left.isrc != "" && right.isrc != "" && left.isrc != right.isrc) ||
 		(left.mbid != "" && right.mbid != "" && left.mbid != right.mbid) {
 		return 0
@@ -73,7 +75,7 @@ func scoreRecording(left, right recordingIdentity) float64 {
 		}
 		// Catalogs can use different release titles for the same single.
 		// Keep this weaker match tied to near-identical length and artist.
-		if difference <= 2 {
+		if difference <= 2 && (left.album == "" || right.album == "" || left.album == left.title || right.album == right.title) {
 			return 1
 		}
 		return 0

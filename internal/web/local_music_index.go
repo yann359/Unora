@@ -478,6 +478,25 @@ func localMusicSearchSongs(keyword string, limit int) []model.Song {
 		return nil
 	}
 
+	// Bound phonetic fallback to recent indexed metadata. File checks remain below.
+	if len(rows) == 0 && len(keyword) <= 96 {
+		term := newSearchTerm(keyword)
+		if len(term.base) >= 2 {
+			var candidates []LocalMusicIndex
+			if db.Order("mod_time DESC").Limit(2500).Find(&candidates).Error == nil {
+				for _, row := range candidates {
+					name, artist := core.SearchMatchText(row.Name), core.SearchMatchText(row.Artist)
+					if term.base == name || term.base == artist || term.base == name+artist || term.base == artist+name || term.phoneticMatch(name, artist) > 0 {
+						rows = append(rows, row)
+						if len(rows) >= limit {
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+
 	rootAbs, err := filepath.Abs(localMusicDownloadDir())
 	if err != nil {
 		rootAbs = ""

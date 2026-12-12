@@ -18,7 +18,14 @@ var nativeSourcePools sync.Map
 // Each registered source owns two slots. One blocked legacy adapter cannot
 // consume another source's capacity. A slot remains held until I/O really ends.
 func nativeSourceCall[T any](source, operation, identity string, fn func() (T, error)) (T, error) {
+	return nativeSourceCallContext(context.Background(), source, operation, identity, fn)
+}
+
+func nativeSourceCallContext[T any](parent context.Context, source, operation, identity string, fn func() (T, error)) (T, error) {
 	var zero T
+	if parent.Err() != nil {
+		return zero, parent.Err()
+	}
 	if !core.IsMusicPlatform(source) {
 		return zero, fmt.Errorf("unsupported source: %s", source)
 	}
@@ -27,13 +34,15 @@ func nativeSourceCall[T any](source, operation, identity string, fn func() (T, e
 		fn = func() (T, error) {
 			started := time.Now()
 			value, err := original()
-			if err != nil && time.Since(started) < nativeSourceTimeout/2 && retryableSearchResponse(err.Error()) {
+			if err != nil && parent.Err() == nil && time.Since(started) < nativeSourceTimeout/2 && retryableSearchResponse(err.Error()) {
 				return original()
 			}
 			return value, err
 		}
 	}
-	return boundedSourceCall(source, operation, identity, nativeSourceTimeout, fn)
+	ctx, cancel := context.WithTimeout(parent, nativeSourceTimeout)
+	defer cancel()
+	return boundedSourceCallContext(ctx, source, operation, identity, fn)
 }
 
 // Legacy adapters expose gateway responses as error text. Limit retries to

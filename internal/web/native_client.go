@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -26,17 +25,19 @@ type nativeClientInput struct {
 }
 
 type nativeClientSong struct {
-	ID       string `json:"id"`
-	Source   string `json:"source"`
-	Name     string `json:"name"`
-	Artist   string `json:"artist"`
-	Album    string `json:"album"`
-	AlbumID  string `json:"album_id"`
-	Cover    string `json:"cover"`
-	Duration int    `json:"duration"`
-	Extra    string `json:"extra"`
-	Link     string `json:"link"`
-	IsVIP    bool   `json:"is_vip"`
+	Alternatives []nativeClientSong `json:"alternatives,omitempty"`
+	ID           string             `json:"id"`
+	Source       string             `json:"source"`
+	Name         string             `json:"name"`
+	Artist       string             `json:"artist"`
+	Album        string             `json:"album"`
+	AlbumID      string             `json:"album_id"`
+	Cover        string             `json:"cover"`
+	Duration     int                `json:"duration"`
+	Extra        string             `json:"extra"`
+	Link         string             `json:"link"`
+	Bitrate      int                `json:"bitrate,omitempty"`
+	IsVIP        bool               `json:"is_vip"`
 }
 
 type nativeClientResults struct {
@@ -55,7 +56,7 @@ func nativeSongs(songs []model.Song) []nativeClientSong {
 		}
 		result = append(result, nativeClientSong{ID: song.ID, Source: song.Source, Name: song.Name,
 			Artist: song.Artist, Album: song.Album, AlbumID: song.AlbumID, Cover: song.Cover,
-			Duration: song.Duration, Extra: string(extra), Link: song.Link, IsVIP: song.IsVIP})
+			Duration: song.Duration, Extra: string(extra), Link: song.Link, IsVIP: song.IsVIP, Bitrate: song.Bitrate})
 	}
 	return result
 }
@@ -143,7 +144,14 @@ func nativeSourceCatalog() map[string]interface{} {
 
 // NativeClientRequest keeps credentials inside the trusted native/Go boundary.
 // Its input is a finite named operation, never a caller-supplied URL or script.
-func NativeClientRequest(raw string) (output string, err error) {
+func NativeClientRequest(raw string) (string, error) {
+	return NativeClientRequestContext(context.Background(), raw)
+}
+
+func NativeClientRequestContext(ctx context.Context, raw string) (output string, err error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	defer func() {
 		if recover() != nil {
 			output = ""
@@ -174,8 +182,10 @@ func NativeClientRequest(raw string) (output string, err error) {
 		data = true
 	case "sources", "bootstrap":
 		data = nativeSourceCatalog()
+	case "search.rank":
+		data, err = rankSearchRequest(request.Params)
 	case "search":
-		data, err = nativeSearch(request.Params)
+		data, err = nativeSearchContext(ctx, request.Params)
 	case "playlist_import.parse":
 		data, err = parseImportText(nativeString(request.Params, "text"), nativeString(request.Params, "format"))
 	case "playlist_import.page":
@@ -243,6 +253,10 @@ var nativePlaylistSearchProvider = core.GetPlaylistSearchFunc
 var nativeAlbumSearchProvider = core.GetAlbumSearchFunc
 
 func nativeSearch(params map[string]json.RawMessage) (nativeClientResults, error) {
+	return nativeSearchContext(context.Background(), params)
+}
+
+func nativeSearchContext(ctx context.Context, params map[string]json.RawMessage) (nativeClientResults, error) {
 	result := newNativeResults()
 	query := nativeString(params, "q")
 	if query == "" {
@@ -298,7 +312,7 @@ func nativeSearch(params map[string]json.RawMessage) (nativeClientResults, error
 				}
 			} else if kind == "song" {
 				if fn := nativeSearchProvider(source); fn != nil {
-					songs, err = nativeSourceCall(source, "search-song", query, func() ([]model.Song, error) { return fn(query) })
+					songs, err = nativeSourceCallContext(ctx, source, "search-song", query, func() ([]model.Song, error) { return fn(query) })
 				} else {
 					err = errors.New("song search is unsupported")
 				}
@@ -308,7 +322,7 @@ func nativeSearch(params map[string]json.RawMessage) (nativeClientResults, error
 					fn = nativeAlbumSearchProvider(source)
 				}
 				if fn != nil {
-					playlists, err = nativeSourceCall(source, "search-"+kind, query, func() ([]model.Playlist, error) { return fn(query) })
+					playlists, err = nativeSourceCallContext(ctx, source, "search-"+kind, query, func() ([]model.Playlist, error) { return fn(query) })
 				} else {
 					err = errors.New("collection search is unsupported")
 				}
@@ -328,16 +342,15 @@ func nativeSearch(params map[string]json.RawMessage) (nativeClientResults, error
 			if artist := nativeString(params, "exact_artist"); artist != "" {
 				songs = filterSongsByExactArtist(songs, artist)
 			}
-			// Stable relevance ordering only: variants and platforms stay visible.
-			sort.SliceStable(songs, func(i, j int) bool {
-				return nativeSearchRelevance(songs[i], query) > nativeSearchRelevance(songs[j], query)
-			})
 			part.Songs = nativeSongs(songs)
 			part.Playlists = append(part.Playlists, playlists...)
 			parts[index] = part
 		}(i, source)
 	}
 	group.Wait()
+	if ctx.Err() != nil {
+		return result, ctx.Err()
+	}
 	songKeys := make(map[string]bool)
 	collectionKeys := make(map[string]bool)
 	for _, part := range parts {
@@ -357,6 +370,18 @@ func nativeSearch(params map[string]json.RawMessage) (nativeClientResults, error
 			}
 		}
 		result.Errors = append(result.Errors, part.Errors...)
+	}
+	if kind == "song" && nativeString(params, "aggregation") != "deferred" {
+		groups := rankSearch(query, result.Songs, nil)
+		ordered := make([]nativeClientSong, 0, len(groups))
+		for _, g := range groups {
+			row := result.Songs[g[0]]
+			for _, index := range g[1:] {
+				row.Alternatives = append(row.Alternatives, result.Songs[index])
+			}
+			ordered = append(ordered, row)
+		}
+		result.Songs = ordered
 	}
 	return result, nil
 }

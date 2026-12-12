@@ -20,7 +20,9 @@ final class NativeVisualTests: XCTestCase {
         search.tap(); search.typeText("周杰伦 晴天")
         let options = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "song-selection-row-"))
         XCTAssertTrue(options.element(boundBy: 1).waitForExistence(timeout: 45), "Real providers must return two selectable songs")
-        // Bind to real source identities before asynchronous sources finish.
+        // The preferred source of a recording can change while new providers arrive.
+        let spinner = app.descendants(matching: .any)["song-selection-loading"].firstMatch
+        XCTAssertTrue(spinner.waitForNonExistence(timeout: 45))
         let firstID = options.element(boundBy: 0).identifier
         let secondID = options.element(boundBy: 1).identifier
         XCTAssertNotEqual(firstID, secondID)

@@ -1,5 +1,38 @@
 # Unora 开发交接
 
+## 1.2.0 · 搜索精度与录音聚合
+
+基于 1.1.1 Build 115 和主线 6d3cd75。保留现有 UI、全部来源、账号、用户库和流式播放。REA 核对旧版 IPA 及包体，搜索逻辑按 SwiftUI → C ABI → Go 源码和实际回包验证。
+
+### 设计与依据
+
+- 参考 [Music Assistant compare.py](https://github.com/music-assistant/server/blob/dev/music_assistant/helpers/compare.py)（Apache-2.0）、[beets match.py](https://github.com/beetbox/beets/blob/master/beets/autotag/match.py)（MIT）和 [MusicBrainz 录音定义](https://musicbrainz.org/doc/Recording)。独立实现相关性、录音身份和可播放来源三步判断。未移植上游代码。唯一新增依赖 [go-pinyin v0.21.0](https://github.com/mozillazg/go-pinyin) 使用 MIT 许可，构建脚本收集许可正文。
+- 按 [Apple 歌曲属性](https://developer.apple.com/documentation/applemusicapi/songs/attributes-data.dictionary) 和 [Spotify Track](https://developer.spotify.com/documentation/web-api/reference/get-track) 读取实际存在的录音码、作曲、版权、发行时间、热度和可播性。缺失字段不给分。优先明确的歌手和版本意图，综合平台顺位、专辑、录音元数据、演出记录、时长和独立来源。发行年份和热度权重有限，未给推测结果标注原唱。
+- native_search_quality.go 对每条候选规范化一次，按曲名、歌手分桶，逐一交叉核对组内 ISRC、录音 MBID、版本、专辑和时长，防止无标识记录连接两首不同录音。本地文件独立。Swift 仅保留内存中的候选映射，不把备选列表写入歌单。按可播性、账号配置、音质线索和查询耗时排序，搜索耗时只是网络代理指标。播放失败先用 4 秒预算复核同组备选，再进入有上限的全局回退。明确不可播的记录不解析，不保存在线音频。
+- NativeClient 最多并发三个来源。首个有效批次立即展示，后续合并窗口 350 ms，公开搜索缓存 120 秒。旧请求取消传到 Go，无法中断的旧适配器仍受独立池限制。优先查本地索引，未命中时最多扫描最近 2500 条做拼音匹配。在线拼音、错字及英文别名仍需平台召回相关记录，多音字和无别名的跨语言曲目存在盲区。
+
+### 可复核的验证
+
+Windows 上 Go 全仓测试、核心包 vet、12 项 Node 和 7 项 IPA 脚本测试通过。新增不同歌手、版本冲突、弱记录传递误合并、指定歌手、同音错字、拼音、授权拒绝和阻塞取消测试。保留《玻璃》失败换源测试。
+
+使用临时数据库、无用户凭证，向 Apple、酷狗、酷我、QQ、网易云、Spotify、5sing、汽水发起查询。没有凭证或未返回结果的来源不算成功。设置 UNORA_PRECISION_LIVE=1 后运行 go test ./internal/web -run TestSearchPrecisionLive -count=1 -v 可重采样。下表为开发阶段一次完整在线抽样，之后收紧了明确不可播和不同专辑回退条件。首批计时不含输入防抖和 UI 渲染。试听只验证短范围音频头。
+
+|查询|第一条歌手与时长|首批 / 全部 ms|合并前 → 后|探测|
+|---|---|---|---|---|
+|晴天|周杰伦 269s|2977 / 6850|57 → 53|未通过|
+|七里香|Jay Chou 297s，Qi-Li-Xiang|2174 / 8002|46 → 44|试听|
+|稻香|周杰伦 223s|2154 / 8002|56 → 54|未通过|
+|起风了|周深 323s，偏离目标中文首唱|530 / 3359|50 → 48|试听|
+|海阔天空|Beyond 239s，偏离目标 324s|585 / 8633|32 → 26|试听|
+|后来|刘若英 341s|2776 / 10973|37 → 34|未通过|
+|Shape of You|Ed Sheeran 233s|618 / 9340|50 → 47|未通过|
+|Blinding Lights|The Weeknd 200s|2639 / 8466|59 → 45|未通过|
+|Someone Like You|Adele 285s|620 / 3079|47 → 43|换源后音频头通过|
+
+- 以各曲常见发行歌手为参考，《起风了》按买辣椒也用券中文版本，《海阔天空》按 Beyond《乐与怒》。目标表演者命中 8/9（88.9%），歌手与目标版本时长联合命中 7/9（77.8%）。这是九首样本的原唱和最佳匹配代理指标，未逐轨取得权威原唱证明。434 条合并至 394 条，减少 40 条。缺标识的重复发行仍可能分列，未逐条标注剩余重复数。首批、全部返回、排序中位数分别为 2154 ms、8002 ms、2.093 ms。无真机完整播放成功率，1/9 非试听音频头通过，另 3/9 为试听。
+- 旧版按来源到达顺序的真实首位歌手命中 3/9，首批中位数 1049 ms。相同 477 条候选回放得到 425 条，目标歌手命中 7/9。网络波动影响不同批次，未证明线上整体提速。附加在线查询全拼、指定歌手、同音错字、繁体、Live、Cover、DJ 命中预期，q l x 在线未命中，固定候选回放命中。
+- 后续补充独立标注语料、账号与地区覆盖、首字母召回及真机弱网、AVPlayer、Instruments 验证。保留历次 Release，正式包以对应标签工作流为准。
+
 ## 播放内核与发布规则（2026-12-07）
 
 本轮基于 Build 111 发布分支，使用 SwiftUI、Go C ABI 和 AVFoundation。2026-12-07 发布稳定版 1.1.1 · Build 115。沿用现有音源、数据库和应用标识。[GitHub Release](https://github.com/yann359/Unora/releases/tag/ios-v1.1.1)

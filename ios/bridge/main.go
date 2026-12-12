@@ -98,6 +98,17 @@ func MusicDLResolveRequest(id *C.char, song *C.char, fallback C.int) *C.char {
 	return response(result, err)
 }
 
+//export MusicDLSearchRequest
+func MusicDLSearchRequest(id *C.char, request *C.char) *C.char {
+	value, ok := resolves.Load(C.GoString(id))
+	if !ok {
+		return response("", context.Canceled)
+	}
+	defer MusicDLCancelResolve(id)
+	result, err := web.NativeClientRequestContext(value.(resolveRequest).ctx, C.GoString(request))
+	return response(result, err)
+}
+
 //export MusicDLFree
 func MusicDLFree(value *C.char) { C.free(unsafe.Pointer(value)) }
 

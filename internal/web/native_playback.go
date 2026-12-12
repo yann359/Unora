@@ -83,7 +83,10 @@ func NativePlaybackAssetContext(ctx context.Context, raw string, fallback bool) 
 	if fallback && !isLocalMusicSource(song.Source) {
 		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		asset, err = resolveNativeFallback(ctx, *song)
+		asset, err = resolveSearchAlternatives(ctx, *song, raw)
+		if err != nil && ctx.Err() == nil {
+			asset, err = resolveNativeFallback(ctx, *song)
+		}
 	} else {
 		ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 		defer cancel()
@@ -97,6 +100,9 @@ func NativePlaybackAssetContext(ctx context.Context, raw string, fallback bool) 
 }
 
 func resolveNativeAsset(ctx context.Context, song model.Song) (nativeAsset, error) {
+	if song.Extra["is_playable"] == "false" {
+		return nativeAsset{}, errors.New("playback: unavailable in this catalog")
+	}
 	var assetURL, temporary string
 	headers := map[string]string{}
 	if isLocalMusicSource(song.Source) {

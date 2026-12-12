@@ -109,6 +109,7 @@ type artist struct {
 	Name string `json:"name"`
 }
 type album struct {
+	ReleaseDate string `json:"release_date"`
 	ID          string
 	Name        string
 	Images      []image
@@ -116,6 +117,8 @@ type album struct {
 	TotalTracks int `json:"total_tracks"`
 }
 type track struct {
+	Popularity  int   `json:"popularity"`
+	Playable    *bool `json:"is_playable"`
 	ExternalIDs struct {
 		ISRC string `json:"isrc"`
 	} `json:"external_ids"`
@@ -157,9 +160,19 @@ func artists(values []artist) string {
 	return strings.Join(names, " / ")
 }
 func song(t track) model.Song {
+	extra := map[string]string{"preview_url": t.Preview, "isrc": t.ExternalIDs.ISRC}
+	if t.Popularity > 0 {
+		extra["popularity"] = strconv.Itoa(t.Popularity)
+	}
+	if t.Album.ReleaseDate != "" {
+		extra["release_date"] = t.Album.ReleaseDate
+	}
+	if t.Playable != nil {
+		extra["is_playable"] = strconv.FormatBool(*t.Playable)
+	}
 	return model.Song{ID: t.ID, Name: t.Name, Artist: artists(t.Artists), Album: t.Album.Name,
 		AlbumID: t.Album.ID, Duration: t.Duration / 1000, Source: "spotify", Cover: cover(t.Album.Images),
-		Link: "https://open.spotify.com/track/" + t.ID, Ext: "mp3", Extra: map[string]string{"preview_url": t.Preview, "isrc": t.ExternalIDs.ISRC}}
+		Link: "https://open.spotify.com/track/" + t.ID, Ext: "mp3", Extra: extra}
 }
 func collection(p playlist) model.Playlist {
 	count := p.Tracks.Total

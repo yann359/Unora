@@ -30,15 +30,16 @@ struct SongSelectionScreen: View {
                 Text(single ? "请核对歌手、专辑和版本，再选择歌曲。" : "按歌名或歌手搜索，支持跨搜索结果多选，每次最多 200 首。")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if session.loading { ProgressView("正在搜索…") }
+            if session.loading { ProgressView("正在搜索…").accessibilityIdentifier("song-selection-loading") }
             if let problem { Text(problem).foregroundStyle(.red) }
             if let problem = session.problem { Text(problem).font(.subheadline).foregroundStyle(.secondary); Button("重新搜索") { search() } }
             ForEach(Array((session.result?.songs ?? []).prefix(session.visibleCount)), id: \.key) { song in
                 let identity = song.source + ":" + song.id
-                let selected = selection.contains { $0.source + ":" + $0.id == identity }
-                let duplicate = existing.contains(identity)
+                let identities = Set(([song] + song.alternatives).map { $0.source + ":" + $0.id })
+                let selected = selection.contains { identities.contains($0.source + ":" + $0.id) }
+                let duplicate = !existing.isDisjoint(with: identities)
                 Button {
-                    if selected { selection.removeAll { $0.source + ":" + $0.id == identity } }
+                    if selected { selection.removeAll { identities.contains($0.source + ":" + $0.id) } }
                     else if single { selection = [song] }
                     else if selection.count < 200 { selection.append(song) }
                 } label: {

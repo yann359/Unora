@@ -175,7 +175,7 @@ struct NativeCategory: Decodable, Identifiable, Hashable {
 
 struct NativeSongPayload: Decodable {
     let song: Song
-    private enum CodingKeys: String, CodingKey { case id, songID = "song_id", source, name, artist, album, cover, duration, extra, link; case albumID = "album_id", isVIP = "is_vip" }
+    private enum CodingKeys: String, CodingKey { case id, songID = "song_id", source, name, artist, album, cover, duration, extra, link, bitrate, alternatives; case albumID = "album_id", isVIP = "is_vip" }
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         let extra: String
@@ -183,7 +183,7 @@ struct NativeSongPayload: Decodable {
         else if let value = try? box.decode(JSONValue.self, forKey: .extra), value != .null {
             extra = String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
         } else { extra = "" }
-        song = Song(id: (try? box.decode(String.self, forKey: .id)) ?? (try? box.decode(String.self, forKey: .songID)) ?? "",
+        var row = Song(id: (try? box.decode(String.self, forKey: .id)) ?? (try? box.decode(String.self, forKey: .songID)) ?? "",
                     source: (try? box.decode(String.self, forKey: .source)) ?? "",
                     name: (try? box.decode(String.self, forKey: .name)) ?? "未命名歌曲",
                     artist: (try? box.decode(String.self, forKey: .artist)) ?? "未知歌手",
@@ -192,7 +192,10 @@ struct NativeSongPayload: Decodable {
                     duration: (try? box.decode(Int.self, forKey: .duration)) ?? 0, extra: extra,
                     albumID: try? box.decode(String.self, forKey: .albumID),
                     link: try? box.decode(String.self, forKey: .link),
-                    isVIP: try? box.decode(Bool.self, forKey: .isVIP))
+                    isVIP: try? box.decode(Bool.self, forKey: .isVIP),
+                    bitrate: try? box.decode(Int.self, forKey: .bitrate))
+        row.alternatives = (try? box.decode([NativeSongPayload].self, forKey: .alternatives))?.map(\.song) ?? []
+        song = row
     }
 }
 
@@ -341,6 +344,30 @@ final class NativeClient: ObservableObject {
         error = nil
     }
 
+    private static func searchTransport(_ input: Data) async throws -> Data {
+        let id = UUID().uuidString
+        id.withCString { MusicDLBeginResolve(UnsafeMutablePointer(mutating: $0)) }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async {
+                    let pointer = id.withCString { key in
+                        String(decoding: input, as: UTF8.self).withCString {
+                            MusicDLSearchRequest(UnsafeMutablePointer(mutating: key), UnsafeMutablePointer(mutating: $0))
+                        }
+                    }
+                    guard let pointer else {
+                        continuation.resume(throwing: NativeError.message("音乐服务未返回结果，请重试"))
+                        return
+                    }
+                    defer { MusicDLFree(pointer) }
+                    continuation.resume(returning: Data(String(cString: pointer).utf8))
+                }
+            }
+        } onCancel: {
+            id.withCString { MusicDLCancelResolve(UnsafeMutablePointer(mutating: $0)) }
+        }
+    }
+
     private static func goTransport(_ input: Data) async throws -> Data {
         try Task.checkCancellation()
         return try await withCheckedThrowingContinuation { continuation in
@@ -381,7 +408,13 @@ final class NativeClient: ObservableObject {
         #endif
         let input = try JSONEncoder().encode(JSONValue.object(["action": .string(action), "params": .object(params)]))
         let data: Data
-        do { data = try await transport(input) }
+        do {
+            if usesNativeTransport && action == "search" {
+                data = try await Self.searchTransport(input)
+            } else {
+                data = try await transport(input)
+            }
+        }
         catch is CancellationError { throw CancellationError() }
         catch let error as URLError { throw error }
         catch { throw NativeError.message("音乐服务暂时不可用：\(error.localizedDescription)") }
@@ -471,8 +504,9 @@ final class NativeClient: ObservableObject {
         let value: NativeSearchResult
     }
     private var searchCache: [String: SearchCacheEntry] = [:]
+    private var searchLatency: [String: Int] = [:]
 
-    func search(query: String, type: String = "song", sources: [String]) async throws -> NativeSearchResult {
+    func search(query: String, type: String = "song", sources: [String], deferRanking: Bool = false) async throws -> NativeSearchResult {
         if isOfflinePreview { return NativeSearchResult(songs: type == "song" ? previewSongs : [], playlists: type == "song" ? [] : collections) }
         if usesNativeTransport, sources == ["apple"], type == "song", MusicAccounts.shared.summary("apple").connection == .connected,
            !query.hasPrefix("http://"), !query.hasPrefix("https://"), !query.hasPrefix("spotify:") {
@@ -483,15 +517,20 @@ final class NativeClient: ObservableObject {
                 let artwork = info["artwork"]["url"].stringValue.replacingOccurrences(of: "{w}", with: "600").replacingOccurrences(of: "{h}", with: "600")
                 let seconds = info["durationInMillis"].numberValue / 1000
                 let duration = seconds.isFinite && (0...86_400).contains(seconds) ? Int(seconds) : 0
-                let isrc = info["isrc"].stringValue
-                let extra = (try? JSONEncoder().encode(["isrc": isrc])).map { String(decoding: $0, as: UTF8.self) } ?? ""
+                let metadata = ["isrc": info["isrc"].stringValue, "composer": info["composerName"].stringValue,
+                                "release_date": info["releaseDate"].stringValue, "copyright": info["copyright"].stringValue]
+                    .filter { !$0.value.isEmpty }
+                let extra = (try? JSONEncoder().encode(metadata)).map { String(decoding: $0, as: UTF8.self) } ?? ""
                 return Song(id: id, source: "apple", name: info["name"].stringValue, artist: info["artistName"].stringValue,
                             album: info["albumName"].stringValue, cover: artwork, duration: duration,
-                            extra: isrc.isEmpty ? "" : extra, link: info["url"].stringValue)
+                            extra: metadata.isEmpty ? "" : extra, link: info["url"].stringValue)
             }
-            return NativeSearchResult(songs: songs)
+            if deferRanking { return NativeSearchResult(songs: songs) }
+            return NativeSearchResult(songs: try await GoBridge.rankedSongs(songs, query: query, latency: [:]))
         }
-        let data = try await request("search", params: ["q": .string(query), "type": .string(type), "sources": .array(sources.map(JSONValue.string))])
+        var params: [String: JSONValue] = ["q": .string(query), "type": .string(type), "sources": .array(sources.map(JSONValue.string))]
+        if deferRanking { params["aggregation"] = .string("deferred") }
+        let data = try await request("search", params: params)
         var value = try results(data)
         let collectionKind = data["kind"].stringValue.isEmpty ? (type == "album" ? "album" : "playlist") : data["kind"].stringValue
         for index in value.playlists.indices { value.playlists[index].contentType = collectionKind }
@@ -508,10 +547,12 @@ final class NativeClient: ObservableObject {
         let value: NativeSearchResult
         let started = Date()
         do {
-            value = try await search(query: query, type: type, sources: [source])
+            value = try await search(query: query, type: type, sources: [source], deferRanking: true)
             try Task.checkCancellation()
             if type == "song", source != "local", epoch == discoveryGeneration,
                started >= (sourceSearchHealth[source]?.checked ?? .distantPast) {
+                let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+                searchLatency[source] = ((searchLatency[source] ?? elapsed) * 3 + elapsed) / 4
                 let message = value.songs.isEmpty ? "接口已响应，本次查询未返回歌曲" : "搜索已返回歌曲"
                 sourceSearchHealth[source] = SearchHealth(checked: started, message: message)
             }
@@ -540,13 +581,20 @@ final class NativeClient: ObservableObject {
         if sources.isEmpty { try await loadBootstrap() }
         let available = searchSources.filter { type == "song" ? $0.search : (type == "album" ? $0.album : $0.playlist) }.map(\.id)
         let chosen = Array(Set(selected.isEmpty ? available : selected.filter { available.contains($0) })).sorted { a, b in
-            if a == b { return false }; if a == "local" { return true }; if b == "local" { return false }; return a < b
+            let priority = ["local", "apple", "kugou", "kuwo", "qq", "netease", "spotify"]
+            return (priority.firstIndex(of: a) ?? priority.count, a) < (priority.firstIndex(of: b) ?? priority.count, b)
         }
         guard !chosen.isEmpty else { throw NativeError.message("当前选中的来源不支持此搜索类型，请调整音源筛选。") }
-        var parts: [NativeSearchResult] = []
+        var combined = NativeSearchResult()
+        var songs: [Song] = []
+        var songIDs = Set<String>(), collectionIDs = Set<String>()
+        var lastPublication = Date.distantPast
+        var completed = 0
+        var flushPending = false
+        var rankedCount = 0
         let names = Dictionary(uniqueKeysWithValues: searchSources.map { ($0.id, $0.name) })
         var next = 0
-        await withTaskGroup(of: NativeSearchResult.self) { group in
+        await withTaskGroup(of: NativeSearchResult?.self) { group in
             func add(_ source: String) {
                 group.addTask { [self] in
                     do {
@@ -557,14 +605,40 @@ final class NativeClient: ObservableObject {
                 }
             }
             for _ in 0..<min(3, chosen.count) { add(chosen[next]); next += 1 }
-            for await part in group {
+            for await event in group {
                 guard !Task.isCancelled else { group.cancelAll(); break }
-                parts.append(part)
-                var songIDs = Set<String>(), collectionIDs = Set<String>()
-                let songs = parts.flatMap(\.songs).filter { songIDs.insert($0.key).inserted }
-                let collections = parts.flatMap(\.playlists).filter { collectionIDs.insert($0.identityKey).inserted }
-                update(NativeSearchResult(songs: songs, playlists: collections, errors: parts.flatMap(\.errors), successfulSources: parts.reduce(0) { $0 + $1.successfulSources }, cachedSources: parts.reduce(0) { $0 + $1.cachedSources }))
-                if next < chosen.count { add(chosen[next]); next += 1 }
+                if let part = event {
+                    if next < chosen.count { add(chosen[next]); next += 1 }
+                    completed += 1
+                    songs.append(contentsOf: part.songs.filter { songIDs.insert($0.key).inserted })
+                    combined.playlists.append(contentsOf: part.playlists.filter { collectionIDs.insert($0.identityKey).inserted })
+                    combined.errors.append(contentsOf: part.errors)
+                    combined.successfulSources += part.successfulSources
+                    combined.cachedSources += part.cachedSources
+                    // One timer flushes a burst even if the last provider stalls.
+                    let delay = 0.35 - Date().timeIntervalSince(lastPublication)
+                    if completed < chosen.count && !songs.isEmpty && delay > 0 {
+                        if !flushPending {
+                            flushPending = true
+                            group.addTask {
+                                try? await Task.sleep(nanoseconds: UInt64(min(delay, 0.35) * 1_000_000_000))
+                                return nil
+                            }
+                        }
+                        continue
+                    }
+                } else {
+                    flushPending = false
+                    if rankedCount == songs.count { continue }
+                }
+                if songs.count != rankedCount {
+                    rankedCount = songs.count
+                    combined.songs = (try? await GoBridge.rankedSongs(songs, query: query, latency: searchLatency)) ?? songs
+                    lastPublication = Date()
+                }
+                guard !Task.isCancelled else { group.cancelAll(); break }
+                update(combined)
+                if completed == chosen.count { group.cancelAll(); break }
             }
         }
         try Task.checkCancellation()
@@ -696,6 +770,7 @@ final class NativeClient: ObservableObject {
     }
     private func invalidateDiscovery() {
         searchCache.removeAll()
+        searchLatency.removeAll()
         sourceSearchHealth.removeAll()
         detailStore.invalidate()
         discoveryGeneration += 1
