@@ -1,6 +1,11 @@
 # Unora 开发交接
 
-## 1.3.0 · 音乐账号连接专项
+## 1.3.0 · Build 122 · 音乐账号连接专项
+
+[正式发布](https://github.com/yann359/Unora/releases/tag/ios-v1.3.0) · [未签名 IPA](https://github.com/yann359/Unora/releases/download/ios-v1.3.0/Unora-v1.3.0-Build122.ipa) · [构建与测试](https://github.com/yann359/Unora/actions/runs/48956186480)
+
+- 标签 ios-v1.3.0 对应 df87f90c9ebbd8312c6694338be29e7b3b97f8a7。Build 121 预检和 Build 122 正式回归均为 107 项原生测试通过，17 项界面测试通过，2 项因模拟器未暴露灵动岛点击和长按而跳过，零失败。
+- 已核对归档中 384 个源文件、ZIP CRC、Bundle ID、arm64、iOS 18、系统授权用途说明与回调。包内未设置 Spotify 应用标识或 Apple 浏览器中转地址。Latest 匿名下载 14,412,523 字节，与构建产物的 SHA-256 一致，校验值为 `3006d4603750dac4e85bb2035f18a6ce6822962221f523becfdfbc4bfb67c6c4`。没有真机签名安装和真实账号播放结论。
 
 基于 1.2.0 Build 119 和主线 cbb5408，保留 SwiftUI、原生播放队列、用户库、Bundle ID 与兼容来源。目标是缩短授权路径、验证实权、降低误报及本地凭证泄露风险。未新增公共登录服务，不缓存整曲。
 
