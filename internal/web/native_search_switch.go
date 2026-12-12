@@ -23,20 +23,40 @@ type nativeSwitchCandidate struct {
 
 var nativeSwitchSearch = core.GetSearchFunc
 
-var switchVersionEnglish = regexp.MustCompile(`(?i)\b(live|dj|edit|re-recorded|rerecorded|unplugged|medley|remix|demo|acoustic|instrumental|cover|remaster(?:ed)?|karaoke|sped|slowed|radio edit|extended|english version|mandarin version|cantonese version|japanese version|korean version)\b`)
+var switchVersionEnglish = regexp.MustCompile(`(?i)\b(live|dj|edit|re-recorded|rerecorded|unplugged|medley|remix|demo|acoustic|instrumental|cover|remaster(?:ed)?|karaoke|sped|slowed|radio edit|extended|english version|mandarin version|cantonese version|japanese version|korean version|en vivo|ao vivo|en directo|en concert|konzert|instrumentale|reprise|acústico|acustico)\b`)
 
-var versionChinese = map[string]string{"现场": "live", "演唱会": "live", "翻唱": "cover", "伴奏": "instrumental", "纯音乐": "instrumental", "重制": "remaster", "混音": "remix", "加速": "sped", "慢速": "slowed", "国语版": "mandarin version", "粤语版": "cantonese version", "英语版": "english version", "日语版": "japanese version", "韩语版": "korean version", "女声版": "female", "男声版": "male", "童声版": "child", "吉他版": "guitar", "钢琴版": "piano", "演奏版": "instrumental", "伴唱": "karaoke", "重录": "rerecorded", "新版": "new", "旧版": "old", "串烧": "medley", "翻弹": "instrumental", "不插电": "acoustic", "原声带版": "soundtrack", "电音版": "dj", "现场版": "live", "消音版": "instrumental", "纯享版": "edit", "加长版": "extended", "降调": "pitched", "升调": "pitched", "变速": "sped", "翻唱版": "cover"}
+var versionTerms = map[string]string{"концерт": "live", "кавер": "cover", "ライブ": "live", "カバー": "cover", "リミックス": "remix", "カラオケ": "karaoke", "라이브": "live", "커버": "cover", "반주": "instrumental", "コンサート": "live", "现场": "live", "演唱会": "live", "翻唱": "cover", "伴奏": "instrumental", "纯音乐": "instrumental", "重制": "remaster", "混音": "remix", "加速": "sped", "慢速": "slowed", "国语版": "mandarin version", "粤语版": "cantonese version", "英语版": "english version", "日语版": "japanese version", "韩语版": "korean version", "女声版": "female", "男声版": "male", "童声版": "child", "吉他版": "guitar", "钢琴版": "piano", "演奏版": "instrumental", "伴唱": "karaoke", "重录": "rerecorded", "新版": "new", "旧版": "old", "串烧": "medley", "翻弹": "instrumental", "不插电": "acoustic", "原声带版": "soundtrack", "电音版": "dj", "现场版": "live", "消音版": "instrumental", "纯享版": "edit", "加长版": "extended", "降调": "pitched", "升调": "pitched", "变速": "sped", "翻唱版": "cover"}
 
 func nativeVersionSignature(song *model.Song) string {
-	text := strings.ToLower(core.NormalizeSearchQuery(song.Name + " " + song.Album))
+	text := strings.ToLower(core.NormalizeSearchQuery(song.Name + " " + song.Album + " " + song.Extra["version"] + " " + song.Extra["recording_version"]))
 	markers := map[string]bool{}
 	for _, token := range switchVersionEnglish.FindAllString(text, -1) {
-		if token == "remastered" {
+		switch token {
+		case "remastered":
 			token = "remaster"
+		case "en vivo", "ao vivo", "en directo", "en concert", "konzert":
+			token = "live"
+		case "reprise":
+			token = "cover"
+		case "acústico", "acustico":
+			token = "acoustic"
+		case "instrumentale":
+			token = "instrumental"
 		}
 		markers[token] = true
 	}
-	for token, category := range versionChinese {
+	if song.Source == "fivesing" {
+		switch song.Extra["songtype"] {
+		case "fc":
+			markers["cover"] = true
+		case "bz":
+			markers["instrumental"] = true
+		}
+	}
+	if song.Extra["is_cover"] == "true" {
+		markers["cover"] = true
+	}
+	for token, category := range versionTerms {
 		if strings.Contains(text, token) {
 			markers[category] = true
 		}

@@ -36,7 +36,7 @@ func resolveNativeFallback(ctx context.Context, original model.Song) (nativeAsse
 	playbackMappings.Lock()
 	mapped := playbackMappings.values[key]
 	playbackMappings.Unlock()
-	if time.Now().Before(mapped.expires) && scoreRecording(identity, identifyRecording(mapped.song)) > 0 {
+	if target := identifyRecording(mapped.song); time.Now().Before(mapped.expires) && identity.artist != "" && identity.artist == target.artist && scoreRecording(identity, target) > 0 {
 		attempt, stop := context.WithTimeout(ctx, 3*time.Second)
 		asset, err := resolveAndProbe(attempt, mapped.song)
 		stop()
@@ -174,7 +174,11 @@ func searchRecordingCandidates(ctx context.Context, original model.Song, identit
 			}
 			seen[song.ID] = true
 			song.Source = source
-			if score := scoreRecording(identity, identifyRecording(song)); score > 0 {
+			candidate := identifyRecording(song)
+			if candidate.artist == "" || candidate.artist != identity.artist {
+				continue
+			}
+			if score := scoreRecording(identity, candidate); score > 0 {
 				part = append(part, playbackCandidate{song, score})
 			}
 		}

@@ -7,11 +7,19 @@
 ### 设计与依据
 
 - 参考 [Music Assistant compare.py](https://github.com/music-assistant/server/blob/dev/music_assistant/helpers/compare.py)（Apache-2.0）、[beets match.py](https://github.com/beetbox/beets/blob/master/beets/autotag/match.py)（MIT）和 [MusicBrainz 录音定义](https://musicbrainz.org/doc/Recording)。独立实现相关性、录音身份和可播放来源三步判断。未移植上游代码。唯一新增依赖 [go-pinyin v0.21.0](https://github.com/mozillazg/go-pinyin) 使用 MIT 许可，构建脚本收集许可正文。
-- 按 [Apple 歌曲属性](https://developer.apple.com/documentation/applemusicapi/songs/attributes-data.dictionary) 和 [Spotify Track](https://developer.spotify.com/documentation/web-api/reference/get-track) 读取实际存在的录音码、作曲、版权、发行时间、热度和可播性。缺失字段不给分。优先明确的歌手和版本意图，综合平台顺位、专辑、录音元数据、演出记录、时长和独立来源。发行年份和热度权重有限，未给推测结果标注原唱。
+- 按 [Apple 歌曲属性](https://developer.apple.com/documentation/applemusicapi/songs/attributes-data.dictionary) 和 [Spotify Track](https://developer.spotify.com/documentation/web-api/reference/get-track) 读取实际存在的录音码、作曲、版权、发行时间、热度和可播性。缺失字段不给分。优先明确的歌手和版本意图，综合专辑、录音元数据、演出记录、时长和创作者证据。发行年份和热度权重有限，未给推测结果标注原唱。
 - native_search_quality.go 对每条候选规范化一次，按曲名、歌手分桶，逐一交叉核对组内 ISRC、录音 MBID、版本、专辑和时长，防止无标识记录连接两首不同录音。本地文件独立。Swift 仅保留内存中的候选映射，不把备选列表写入歌单。按可播性、账号配置、音质线索和查询耗时排序，搜索耗时只是网络代理指标。播放失败先用 4 秒预算复核同组备选，再进入有上限的全局回退。明确不可播的记录不解析，不保存在线音频。
 - NativeClient 最多并发三个来源。首个有效批次立即展示，后续合并窗口 350 ms，公开搜索缓存 120 秒。旧请求取消传到 Go，无法中断的旧适配器仍受独立池限制。优先查本地索引，未命中时最多扫描最近 2500 条做拼音匹配。在线拼音、错字及英文别名仍需平台召回相关记录，多音字和无别名的跨语言曲目存在盲区。
 
-### 可复核的验证
+### 通用排序验收（取代 Build 117 的初版排序）
+
+- 所有语言、歌手、来源走相同的 Go 评分逻辑。移除平台顺位、收录平台数量和平台名称对相关性的影响。组分数取最强证据，多个相同副本不加分。相同分数按规范化元数据稳定排序。网络速度仅在确定分组后用于组内选择播放来源。播放映射及全局回退要求歌手一致。
+- 区分作品和录音。只有同一 ISWC 或 MusicBrainz 作品 ID 才比较候选间的首发先后，不用同名推断同曲。兼顾明确原唱署名、原始录音码、专辑曲目和创作者。冲突作品、版本或录音码禁止合并。多数公开接口缺少作品及首发字段，不能据此确认所有原唱。补充多语言版本词，保留印度文字和泰语等组合字符。
+- Go 测试按 8 组不同文字，每组 25 次随机改变顺序、延迟和竞争副本数，分别断言默认排序与指定歌手。覆盖作品首发、现场版、弱关联误合并、换源限制。再次通过 go test ./... 和核心 go vet。原九首固定回放 477 → 422 条，目标歌手首位 7/9，其中《晴天》《起风了》未命中，歌手与时长同时命中 6/9（《海阔天空》为 239 秒版本）。旧版首位歌手 3/9。
+- 规则写完后从五种语言的小型候选池各随机抽取一首，以 TestSearchPrecisionSample 固定样本。日语《夜に駆ける》YOASOBI、法语《Papaoutai》Stromae、西语《La Tortura》Shakira、冰岛语《Starálfur》Sigur Rós 首位命中，韩语《봄날》首位 concorde，未命中参考 BTS。共 4/5，255 条候选合并到 221 条，减少 34 条。此次抽样不能外推全库准确率。首批中位 1187 ms，全部返回 4991 ms，排序 2.775 ms。1 首换源后非试听音频头通过，3 首试听，1 首未通过。没有真机完整播放率。此后仅修正同作品首发与演出证据冲突、俄语版本词及冲突元数据的换源保护，没有按这五首或九首改规则。
+- 原九首另一次中间版在线复测为 442 → 401 条，目标歌手与时长 8/9。按同名同歌手、时长差最多两秒的宽松口径，合并后还有 10 条疑似重复，可能包括不同发行。联网结果与固定候选分别记录，避免把接口波动算成排序改进。
+
+### 初版验证记录（Build 117 前，以下在线结果不代表最终版）
 
 Windows 上 Go 全仓测试、核心包 vet、12 项 Node 和 7 项 IPA 脚本测试通过。新增不同歌手、版本冲突、弱记录传递误合并、指定歌手、同音错字、拼音、授权拒绝和阻塞取消测试。保留《玻璃》失败换源测试。
 

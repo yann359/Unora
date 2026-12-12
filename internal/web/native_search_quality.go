@@ -29,14 +29,14 @@ type searchTerm struct {
 
 func newSearchTerm(raw string) searchTerm {
 	clean := core.NormalizeSearchQuery(raw)
-	q := searchTerm{text: core.NormalizeText(clean), version: nativeVersionSignature(&model.Song{Name: clean})}
+	q := searchTerm{text: recordingText(clean), version: nativeVersionSignature(&model.Song{Name: clean})}
 	q.base = q.text
 	if q.version != "" {
-		q.base = core.NormalizeText(switchVersionEnglish.ReplaceAllString(clean, ""))
+		q.base = recordingText(switchVersionEnglish.ReplaceAllString(clean, ""))
 		for _, token := range []string{"现场版", "翻唱版"} {
 			q.base = strings.ReplaceAll(q.base, token, "")
 		}
-		for token := range versionChinese {
+		for token := range versionTerms {
 			q.base = strings.ReplaceAll(q.base, token, "")
 		}
 	}
@@ -120,11 +120,14 @@ func (q searchTerm) relevance(id recordingIdentity, base string, extra map[strin
 		}
 	}
 	for _, field := range []string{"alias", "translated_name", "original_title"} {
-		if extra[field] != "" && core.SearchMatchText(extra[field]) == needle {
+		if extra[field] != "" && recordingText(extra[field]) == needle {
 			score = max(score, 140)
 		}
 	}
 	if q.version != "" {
+		if score == 0 && needle != "" {
+			return -60
+		}
 		if id.version == q.version {
 			score += 90
 		} else if strings.Contains(","+id.version+",", ","+q.version+",") {
@@ -139,13 +142,14 @@ func (q searchTerm) relevance(id recordingIdentity, base string, extra map[strin
 }
 
 type rankedSong struct {
-	index, score, play int
-	id                 recordingIdentity
-	source, key, base  string
+	index, score, play      int
+	id                      recordingIdentity
+	source, key, base, work string
+	year                    int
 }
 
-func catalogEvidence(s nativeClientSong, id recordingIdentity, extra map[string]string, position int) int {
-	score := max(0, 14-position*2)
+func catalogEvidence(s nativeClientSong, id recordingIdentity, extra map[string]string) int {
+	score := 0
 	if id.isrc != "" || id.mbid != "" {
 		score += 7
 	}
@@ -169,27 +173,64 @@ func catalogEvidence(s nativeClientSong, id recordingIdentity, extra map[string]
 	if singleSuffix.MatchString(s.Album) {
 		score -= 3
 	}
-	if s.Source == "fivesing" || s.Source == "bilibili" {
-		score -= 18
+	if id.album != "" && id.album != id.title && !secondaryRelease.MatchString(s.Album) {
+		score += 4
 	}
 	if extra["copyright"] != "" || extra["label"] != "" {
 		score += 3
 	}
-	if id.artist != "" && core.SearchMatchText(extra["composer"]) == id.artist {
+	if id.artist != "" && recordingText(extra["composer"]) == id.artist {
 		score += 5
 	}
-	if id.artist != "" && core.SearchMatchText(extra["original_artist"]) == id.artist {
-		score += 34
+	if credit := id.original; credit != "" && id.artist != "" {
+		if credit == id.artist {
+			score += 40
+		} else {
+			score -= 42
+		}
+	}
+	if id.isrc != "" && strings.EqualFold(strings.ReplaceAll(extra["original_isrc"], "-", ""), id.isrc) {
+		score += 32
 	}
 	if popularity, err := strconv.Atoi(extra["popularity"]); err == nil {
 		score += max(0, min(5, popularity/20))
 	}
-	if date := extra["release_date"]; len(date) >= 4 {
-		if year, err := strconv.Atoi(date[:4]); err == nil && year >= 1900 && year <= 2100 {
-			score += min(6, max(0, (time.Now().Year()-year)/4))
-		}
+	if year := releaseYear(extra); year > 0 {
+		score += min(5, max(0, (time.Now().Year()-year)/5))
 	}
 	return score
+}
+
+// Only compare first release dates within an identified musical work.
+// A title alone cannot connect different compositions.
+func releaseYear(extra map[string]string) int {
+	for _, field := range []string{"original_release_date", "first_release_date", "release_date"} {
+		raw := strings.TrimSpace(extra[field])
+		if len(raw) < 4 {
+			continue
+		}
+		if len(raw) == 10 || len(raw) == 13 {
+			if epoch, err := strconv.ParseInt(raw[:10], 10, 64); err == nil {
+				raw = strconv.Itoa(time.Unix(epoch, 0).UTC().Year())
+			}
+		}
+		if year, err := strconv.Atoi(raw[:4]); err == nil && year >= 1877 && year <= time.Now().Year() {
+			return year
+		}
+	}
+	return 0
+}
+
+func workKey(extra map[string]string) string {
+	if w := strings.ToLower(extra["musicbrainz_work_id"]); recordingIDPattern.MatchString(w) {
+		return w
+	}
+	if w := core.NormalizeText(extra["iswc"]); len(w) == 11 && w[0] == 't' {
+		if _, err := strconv.ParseUint(w[1:], 10, 64); err == nil {
+			return w
+		}
+	}
+	return ""
 }
 
 func playPreference(s nativeClientSong, extra map[string]string, latency int) int {
@@ -246,27 +287,34 @@ func sameSearchRecording(a, b recordingIdentity) bool {
 func rankSearch(query string, rows []nativeClientSong, latencies map[string]int) [][]int {
 	q := newSearchTerm(query)
 	ranks := make([]rankedSong, 0, len(rows))
-	positions := map[string]int{}
-	artistSources := map[string]map[string]bool{}
+	earliest := map[string]int{}
+	albumTracks := map[string]string{}
 	performances := map[string]bool{}
 	artistNames := map[string]map[string]bool{}
 	for index, s := range rows {
 		extra := parseSongExtraQuery(s.Extra)
-		id := identifyRecording(model.Song{Name: s.Name, Artist: s.Artist, Album: s.Album, Duration: s.Duration, Extra: extra})
+		id := identifyRecording(model.Song{Source: s.Source, Name: s.Name, Artist: s.Artist, Album: s.Album, Duration: s.Duration, Extra: extra})
 		base := id.title
 		if id.version != "" {
-			base = core.SearchMatchText(versionSuffix.ReplaceAllString(core.NormalizeSearchQuery(s.Name), ""))
+			base = recordingText(versionSuffix.ReplaceAllString(core.NormalizeSearchQuery(s.Name), ""))
 		}
-		score := q.relevance(id, base, extra) + catalogEvidence(s, id, extra, positions[s.Source])
-		positions[s.Source]++
-		key := s.Source + "\x00" + s.ID + "\x00" + s.Extra
-		ranks = append(ranks, rankedSong{index, score, playPreference(s, extra, latencies[s.Source]), id, s.Source, key, base})
+		score := q.relevance(id, base, extra) + catalogEvidence(s, id, extra)
+		work, year := id.work, releaseYear(extra)
+		if work != "" && year > 0 && id.version == "" && (earliest[work] == 0 || year < earliest[work]) {
+			earliest[work] = year
+		}
+		key := strings.Join([]string{id.artist, id.title, id.album, id.isrc, id.mbid, strconv.Itoa(s.Duration), s.Source, s.ID, s.Extra}, "\x00")
+		ranks = append(ranks, rankedSong{index: index, score: score, play: playPreference(s, extra, latencies[s.Source]), id: id, source: s.Source, key: key, base: base, work: work, year: year})
 		if base != "" && id.artist != "" {
 			pair := base + "\x00" + id.artist
-			if artistSources[pair] == nil {
-				artistSources[pair] = map[string]bool{}
+			if id.album != "" && id.version == "" {
+				k := id.artist + "\x00" + id.album
+				if prior, ok := albumTracks[k]; !ok {
+					albumTracks[k] = base
+				} else if prior != base {
+					albumTracks[k] = ""
+				}
 			}
-			artistSources[pair][s.Source] = true
 			if id.version == "live" {
 				performances[pair] = true
 			}
@@ -279,9 +327,7 @@ func rankSearch(query string, rows []nativeClientSong, latencies map[string]int)
 		}
 	}
 	sort.SliceStable(ranks, func(i, j int) bool {
-		if ranks[i].play != ranks[j].play {
-			return ranks[i].play > ranks[j].play
-		}
+
 		if ranks[i].score != ranks[j].score {
 			return ranks[i].score > ranks[j].score
 		}
@@ -290,7 +336,7 @@ func rankSearch(query string, rows []nativeClientSong, latencies map[string]int)
 	type group struct {
 		members []rankedSong
 		score   int
-		sources map[string]bool
+		key     string
 	}
 	var groups []group
 	buckets := map[string][]int{}
@@ -314,12 +360,18 @@ func rankSearch(query string, rows []nativeClientSong, latencies map[string]int)
 				}
 			}
 		}
-		score := r.score + min(20, max(0, len(artistSources[pair])-1)*10)
+		score := r.score
+		if r.work != "" && r.year > 0 && earliest[r.work] > 0 && r.year > earliest[r.work] {
+			score -= 10
+		}
+		if track, ok := albumTracks[r.id.artist+"\x00"+r.id.album]; ok && track == "" && !secondaryRelease.MatchString(rows[r.index].Album) {
+			score += 6
+		}
 		// A studio release accompanied by independently listed concert performances
 		// is stronger evidence than a repost count. A tribute album can name a
 		// competing artist without crediting them as the performer.
-		if r.id.version == "" && performances[pair] {
-			score += 13
+		if r.id.version == "" && performances[pair] && (r.work == "" || earliest[r.work] == 0) {
+			score += 15
 		}
 		for artist := range artistNames[r.base] {
 			if artist != r.id.artist && !strings.Contains(r.id.artist, artist) && strings.Contains(r.id.album, artist) && !strings.Contains(r.base, artist) {
@@ -329,24 +381,27 @@ func rankSearch(query string, rows []nativeClientSong, latencies map[string]int)
 		}
 		if choice < 0 {
 			choice = len(groups)
-			groups = append(groups, group{score: score, sources: map[string]bool{}})
+			groups = append(groups, group{score: score, key: r.key})
 			if eligible {
 				buckets[bucket] = append(buckets[bucket], choice)
 			}
 		}
 		g := &groups[choice]
 		g.members = append(g.members, r)
-		g.sources[r.source] = true
+
 		g.score = max(g.score, score)
 	}
+	// A duplicate source is not a vote. Only select the transport after
+	// recording identity, group relevance and their tie breakers are fixed.
 	for i := range groups {
-		groups[i].score += min(10, (len(groups[i].sources)-1)*5)
+		m := groups[i].members
+		sort.SliceStable(m, func(i, j int) bool { return m[i].play > m[j].play })
 	}
 	sort.SliceStable(groups, func(i, j int) bool {
 		if groups[i].score != groups[j].score {
 			return groups[i].score > groups[j].score
 		}
-		return groups[i].members[0].key < groups[j].members[0].key
+		return groups[i].key < groups[j].key
 	})
 	result := make([][]int, len(groups))
 	for i, g := range groups {

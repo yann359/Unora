@@ -3,6 +3,7 @@ package web
 import (
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/guohuiyuan/go-music-dl/core"
@@ -16,15 +17,25 @@ var (
 
 type recordingIdentity struct {
 	title, artist, album, version string
-	isrc, mbid                    string
+	isrc, mbid, work, original    string
 	duration                      int
+}
+
+// Preserve combining marks used for vowels in Indic and Southeast Asian scripts.
+func recordingText(raw string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, core.NormalizeSearchQuery(raw))
 }
 
 func identifyRecording(song model.Song) recordingIdentity {
 	key := recordingIdentity{
-		title: core.SearchMatchText(song.Name), artist: core.SearchMatchText(song.Artist),
-		album: core.SearchMatchText(singleSuffix.ReplaceAllString(song.Album, "")), version: nativeVersionSignature(&song),
-		duration: song.Duration,
+		title: recordingText(song.Name), artist: recordingText(song.Artist),
+		album: recordingText(singleSuffix.ReplaceAllString(song.Album, "")), version: nativeVersionSignature(&song),
+		duration: song.Duration, work: workKey(song.Extra), original: recordingText(song.Extra["original_artist"]),
 	}
 	for name, value := range song.Extra {
 		switch strings.ToLower(name) {
@@ -47,6 +58,9 @@ func identifyRecording(song model.Song) recordingIdentity {
 // A release ID or an artist ID is never a substitute for a recording ID.
 func scoreRecording(left, right recordingIdentity) float64 {
 	if left.version != right.version ||
+		(left.work != "" && len(left.work) == len(right.work) && left.work != right.work) ||
+		(left.original != "" && left.original != left.artist && right.original != left.original) ||
+		(right.original != "" && right.original != right.artist && left.original != right.original) ||
 		(left.title != "" && left.title == right.title && left.artist != "" && right.artist != "" && left.artist != right.artist) ||
 		(left.version != "" && left.album != "" && right.album != "" && left.album != right.album && (left.isrc == "" || left.isrc != right.isrc) && (left.mbid == "" || left.mbid != right.mbid)) ||
 		(left.isrc != "" && right.isrc != "" && left.isrc != right.isrc) ||

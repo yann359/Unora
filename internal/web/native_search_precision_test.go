@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
 	"testing"
 	"time"
 
@@ -104,5 +105,51 @@ func TestPrecisionCancelBlockedSource(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("canceled query still waiting")
+	}
+}
+
+// Changing provider speed, ordering and the number of copies of a competing
+// release must not promote it above a credited recording.
+func TestPrecisionOrderInvariant(t *testing.T) {
+	rng := rand.New(rand.NewPCG(43, 19))
+	for _, title := range []string{"Туманы", "Órbita", "木漏れ日", "달빛", "नदियाँ", "الطريق", "สายฝน", "Zërat"} {
+		for trial := 0; trial < 25; trial++ {
+			studio := nativeClientSong{Name: title, Artist: "Artist B", Album: "Signal", Duration: 214, Source: "qq", ID: "1", Extra: `{"original_artist":"Artist B","isrc":"FRXYZ2200001","release_date":"2022"}`}
+			rows := []nativeClientSong{studio}
+			speeds := map[string]int{"qq": 8000}
+			for _, source := range []string{"kuwo", "apple", "netease", "spotify", "soda", "kugou", "migu"}[:1+rng.IntN(7)] {
+				speeds[source] = rng.IntN(40)
+				rows = append(rows, nativeClientSong{Source: source, ID: "9", Name: title, Artist: "Artist A", Album: "Echo", Duration: 214, Extra: `{"isrc":"FRXYZ2100002","release_date":"2021","popularity":"100"}`})
+			}
+			rng.Shuffle(len(rows), func(i, j int) { rows[i], rows[j] = rows[j], rows[i] })
+			for query, expected := range map[string]string{title: "Artist B", "Artist A " + title: "Artist A"} {
+				g := rankSearch(query, rows, speeds)
+				if len(g) != 2 || rows[g[0][0]].Artist != expected {
+					t.Fatalf("trial %d %q: %v", trial, query, g)
+				}
+			}
+		}
+	}
+}
+
+func TestPrecisionWorkAndLanguage(t *testing.T) {
+	if recordingText("कल") == recordingText("काल") {
+		t.Fatal("vowel marks lost")
+	}
+	rows := []nativeClientSong{
+		{Source: "qq", ID: "a", Name: "Noche", Artist: "A", Album: "Viento", Duration: 210, Extra: `{"iswc":"T-123.456.789-0","release_date":"2021"}`},
+		{Source: "kuwo", ID: "b", Name: "Noche", Artist: "B", Album: "Tierra", Duration: 210, Extra: `{"iswc":"T1234567890","original_release_date":"1993"}`},
+	}
+	for _, v := range []string{"En Vivo", "Ao Vivo", "ライブ", "라이브", "концерт"} {
+		live := rows[0]
+		live.Name += " (" + v + ")"
+		live.ID = "c"
+		items := append(rows, live)
+		if g := rankSearch("Noche", items, nil); len(g) != 3 || g[0][0] != 1 {
+			t.Errorf("work or version mismatch %s: %v", v, g)
+		}
+		if g := rankSearch("Noche live", items, nil); g[0][0] != 2 {
+			t.Errorf("live %s %v", v, g)
+		}
 	}
 }

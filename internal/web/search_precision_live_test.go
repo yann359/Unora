@@ -13,8 +13,20 @@ func TestSearchPrecisionLive(t *testing.T) {
 	if os.Getenv("UNORA_PRECISION_LIVE") != "1" {
 		t.Skip("set UNORA_PRECISION_LIVE=1 to sample public catalogs")
 	}
+	sampleCatalog(t, []string{"晴天", "七里香", "稻香", "起风了", "海阔天空", "后来", "Shape of You", "Blinding Lights", "Someone Like You", "qing tian", "q l x", "晴天 Live", "周杰伦 晴天", "稻乡", "海闊天空", "Shape of You Cover", "晴天 DJ"}, 9)
+}
+
+// Held-out titles are test inputs only, never aliases or ranker features.
+func TestSearchPrecisionSample(t *testing.T) {
+	if os.Getenv("UNORA_PRECISION_LIVE") != "1" {
+		t.Skip("opt-in catalog sample")
+	}
+	sampleCatalog(t, []string{"夜に駆ける", "Papaoutai", "봄날", "La Tortura", "Starálfur"}, 5)
+}
+
+func sampleCatalog(t *testing.T, queries []string, probeCount int) {
 	initCollectionDBForTest(t)
-	for index, q := range []string{"晴天", "七里香", "稻香", "起风了", "海阔天空", "后来", "Shape of You", "Blinding Lights", "Someone Like You", "qing tian", "q l x", "晴天 Live", "周杰伦 晴天", "稻乡", "海闊天空", "Shape of You Cover", "晴天 DJ"} {
+	for index, q := range queries {
 		started := time.Now()
 		sources := []string{"apple", "kugou", "kuwo", "qq", "netease", "spotify", "fivesing", "soda"}
 		type part struct {
@@ -63,7 +75,7 @@ func TestSearchPrecisionLive(t *testing.T) {
 		bestBytes, _ := json.Marshal(best)
 		song, err := decodeNativeSong(string(bestBytes))
 		prefix := "unavailable"
-		if err == nil && index < 9 {
+		if err == nil && index < probeCount {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			if _, err := resolveAndProbe(ctx, *song); err == nil {
 				prefix = "audio"
@@ -91,7 +103,7 @@ func TestSearchPrecisionLive(t *testing.T) {
 				}
 				stop()
 			}
-		} else if index >= 9 {
+		} else if index >= probeCount {
 			prefix = "not-tested"
 		}
 		t.Logf("query=%q top=%s / %s / %s / %ds source=%s raw=%d grouped=%d first=%d total=%d rank_us=%d probe=%s", q, best.Name, best.Artist, best.Album, best.Duration, best.Source, len(rows), len(ranked), first, elapsed, rankMS, prefix)
