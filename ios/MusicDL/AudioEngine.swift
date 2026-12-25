@@ -32,6 +32,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     func lyricPosition(for key: String) -> Double {
         guard let item = player.currentItem, let itemIndex = itemIndices[ObjectIdentifier(item)],
               songs.indices.contains(itemIndex), songs[itemIndex].key == key else { return 0 }
+        if let pendingSeek, pendingSeek.item === item { return pendingSeek.seconds }
         let time = player.currentTime().seconds
         return time.isFinite ? max(0, time) : 0
     }
@@ -326,6 +327,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     func seek(_ seconds: Double) {
         guard seconds.isFinite, let item = player.currentItem else { return }
         pendingSeek = (item, max(0, seconds))
+        objectWillChange.send()
         applyPendingSeek(for: item)
     }
 

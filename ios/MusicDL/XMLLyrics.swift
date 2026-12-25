@@ -20,7 +20,7 @@ final class XMLLyrics: NSObject, XMLParserDelegate {
     private var lines: [LyricLine] = []
     private var paragraph: Element?
     private var voices: [[LyricSegment]] = []
-    private var notes: [(voice: Int, text: String)] = []
+    private var notes: [(voice: Int, text: String, roman: Bool)] = []
     private var usesSongClock = false
     private var buffer = ""
     private var inBody = false
@@ -104,7 +104,7 @@ final class XMLLyrics: NSObject, XMLParserDelegate {
                 voices.append([])
             case "x-translation", "x-roman":
                 annotation = notes.count
-                notes.append((voice, ""))
+                notes.append((voice, "", attrs["ttm:role"] == "x-roman"))
             default: break
             }
         }
@@ -138,8 +138,11 @@ final class XMLLyrics: NSObject, XMLParserDelegate {
                 let segments = LyricLine.valid(pieces)
                 let firstWord = segments.compactMap(\.start).first
                 let start = voice == 0 && paragraph.timed ? paragraph.start : firstWord ?? (paragraph.timed ? paragraph.start : nil)
-                let annotations = notes.filter { $0.voice == voice }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                lines.append(LyricLine(time: start, text: text, end: paragraph.end, segments: segments, annotations: annotations))
+                func annotations(roman: Bool) -> [String] {
+                    notes.filter { $0.voice == voice && $0.roman == roman }
+                        .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                }
+                lines.append(LyricLine(time: start, text: text, end: paragraph.end, segments: segments, annotations: annotations(roman: false), romanizations: annotations(roman: true)))
             }
             self.paragraph = nil
         }

@@ -27,6 +27,17 @@ struct LyricLine: Identifiable, Equatable {
     var segments: [LyricSegment] = []
     var credit = false
     var annotations: [String] = []
+    var romanizations: [String] = []
+
+    // UTF-16 offsets in the attributed line, including spaces and composed characters.
+    var segmentRanges: [NSRange] {
+        var cursor = 0
+        return segments.map {
+            let length = $0.text.utf16.count
+            defer { cursor += length }
+            return NSRange(location: cursor, length: length)
+        }
+    }
 
     var isWordTimed: Bool { segments.contains { $0.start != nil } && !credit }
 
