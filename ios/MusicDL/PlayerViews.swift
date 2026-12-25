@@ -68,6 +68,7 @@ struct FullPlayer: View {
     @State private var lyricMatchesTrack = false
     @State private var lyricError: String?
     @State private var lyricLoading = false
+    @State private var lyricRevision = -1
     @State private var lyricAttempt = 0
     @State private var rate: Double = 1
     @Environment(\.colorSchemeContrast) private var contrast
@@ -103,7 +104,7 @@ struct FullPlayer: View {
         .onAppear { draftPosition = audio.position; rate = Double(audio.playbackRate) }
         .onChange(of: audio.position) { _, value in if !seeking { draftPosition = value } }
         .onChange(of: song?.key) { _, _ in seeking = false; draftPosition = 0 }
-        .task(id: "\(page == 1):\(lyricTrack?.key ?? ""):\(lyricAttempt)") {
+        .task(id: "\(client.serviceRevision):\(page == 1):\(lyricTrack?.key ?? ""):\(lyricAttempt)") {
             if page == 1 { await loadLyrics() }
         }
     }
@@ -281,7 +282,8 @@ struct FullPlayer: View {
     }
     private func loadLyrics() async {
         guard let song = lyricTrack else { return }
-        if lyricSongKey == song.key, !lyrics.lines.isEmpty { return }
+        if lyricRevision == client.serviceRevision, lyricSongKey == song.key, !lyrics.lines.isEmpty { return }
+        lyricRevision = client.serviceRevision
         lyrics = LyricTimeline(); lyricError = nil; lyricSongKey = song.key
         lyricLoading = true
         defer { if !Task.isCancelled { lyricLoading = false } }

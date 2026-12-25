@@ -26,6 +26,7 @@ struct ProfileScreen: View {
                 NavigationLink { SourceBrowserScreen() } label: { Label("全部音乐来源", systemImage: "globe.asia.australia") }
             }
             Section("偏好设置") {
+                ServicePicker()
                 NavigationLink { AppearanceScreen() } label: { Label("外观", systemImage: "circle.lefthalf.filled") }.accessibilityIdentifier("appearance-settings")
                 NavigationLink { SettingsScreen(group: "playback", title: "播放与搜索") } label: { Label("播放与搜索", systemImage: "slider.horizontal.3") }
                 NavigationLink { SettingsScreen(group: "download", title: "下载与音质") } label: { Label("下载与音质", systemImage: "waveform.badge.magnifyingglass") }
@@ -224,6 +225,7 @@ struct SettingsScreen: View {
     var body: some View {
         Form {
             if group == "all" {
+                Section("音乐服务") { ServicePicker() }
                 Section("系统与外观") {
                     NavigationLink { AppearanceScreen() } label: { Label("外观", systemImage: "circle.lefthalf.filled") }
                 }

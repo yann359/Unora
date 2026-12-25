@@ -270,6 +270,54 @@ final class NativeClient: ObservableObject {
     @Published private(set) var discoverySongs: [Song] = []
     @Published private(set) var discoveryFailures: [String: String] = [:]
     @Published private(set) var discoveryLoading = false
+    @Published private(set) var mode: MusicServiceMode = .classic
+    @Published private(set) var serviceRevision = 0
+    @Published private(set) var serviceIssue: String?
+    private var disabled: Set<String> = []
+    private var requests: [UUID: Task<Data, Error>] = [:]
+    private let preferences: UserDefaults?
+    var provider: any MusicServiceProvider {
+        if mode == .enhanced { return EnhancedProvider(disabled: disabled) }
+        return ClassicProvider()
+    }
+
+    func switchService(_ next: MusicServiceMode) {
+        guard next != mode else { return }
+        if next == .enhanced && !sources.contains(where: { $0.search && !disabled.contains($0.id) }) {
+            serviceIssue = "没有可用的搜索平台，已保留原模式。"
+            return
+        }
+        mode = next
+        preferences?.set(next.rawValue, forKey: "music.service.mode")
+        resetService()
+    }
+
+    func enable(_ id: String, _ value: Bool) {
+        guard mode == .enhanced, sources.contains(where: { $0.id == id }) else { return }
+        if !value && !sources.contains(where: { $0.search && $0.id != id && provider.permits($0.id) }) {
+            serviceIssue = "请至少保留一个搜索平台。"
+            return
+        }
+        if value { disabled.remove(id) } else { disabled.insert(id) }
+        preferences?.set(Array(disabled), forKey: "music.service.disabled")
+        resetService()
+    }
+
+    func resetService() {
+        serviceIssue = nil
+        for request in requests.values { request.cancel() }
+        requests.removeAll()
+        serviceRevision += 1
+        invalidateDiscovery()
+    }
+
+    func resolvePlayback(_ song: Song, fallback: Bool) async throws -> AssetDescriptor {
+        let revision = serviceRevision
+        let result = try await provider.resolve(song, fallback: fallback)
+        guard revision == serviceRevision else { throw CancellationError() }
+        return result
+    }
+
     private var discoveryGeneration = 0
     private var discoveryCache: [String: DiscoveryCacheEntry] = [:]
     private var discoveryValues: [String: JSONValue] = [:]
@@ -281,7 +329,11 @@ final class NativeClient: ObservableObject {
     private let spotifyAuthorization: ((Bool) async throws -> Void)?
     private static let queue = DispatchQueue(label: "musicdl.native-client", qos: .userInitiated, attributes: .concurrent)
 
-    init(cacheURL: URL? = nil, detailCacheURL: URL? = nil, spotifyAuthorization: ((Bool) async throws -> Void)? = nil, transport: Transport? = nil) {
+    init(cacheURL: URL? = nil, preferences: UserDefaults? = nil, detailCacheURL: URL? = nil, spotifyAuthorization: ((Bool) async throws -> Void)? = nil, transport: Transport? = nil) {
+        let prefs = preferences ?? (transport == nil && !ProcessInfo.processInfo.arguments.contains("--ui-testing") ? UserDefaults.standard : nil)
+        self.preferences = prefs
+        mode = prefs?.string(forKey: "music.service.mode").flatMap(MusicServiceMode.init(rawValue:)) ?? .classic
+        disabled = Set(prefs?.stringArray(forKey: "music.service.disabled") ?? [])
         detailStore = DetailStore(url: detailCacheURL ?? (transport == nil ? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("NativeDetails-v1.json") : nil))
         usesNativeTransport = transport == nil
         if let spotifyAuthorization { self.spotifyAuthorization = spotifyAuthorization }
@@ -389,6 +441,19 @@ final class NativeClient: ObservableObject {
         try Task.checkCancellation()
         // Matching alternatives only reads the original song's metadata. An
         // expired original account must not prevent searching other platforms.
+        let routed = ["search", "recommend", "toplists", "detail", "categories", "category_playlists", "lyric", "user_playlists", "switch_source", "switch_source.candidates", "switch_source.validate"].contains(action)
+        let revision = serviceRevision
+        var params = params
+        if routed && mode == .enhanced {
+            if let requested = params["sources"]?.arrayValue, !requested.isEmpty {
+                let allowed = requested.filter { provider.permits($0.stringValue) }
+                guard !allowed.isEmpty else { throw NativeError.message("所选平台已停用。") }
+                params["sources"] = .array(allowed)
+            }
+            for source in [params["source"], params["target"], params["song"]?["source"]] {
+                if let source, !provider.permits(source.stringValue) { throw NativeError.message("该平台已停用。") }
+            }
+        }
         let metadataSwitch = ["switch_source", "switch_source.candidates"].contains(action)
         let requiresSpotify = params["source"] == .string("spotify") || params["target"] == .string("spotify") || (!metadataSwitch && params["song"]?["source"] == .string("spotify"))
         let spotify = requiresSpotify || params["sources"]?.arrayValue.contains(.string("spotify")) == true
@@ -410,11 +475,19 @@ final class NativeClient: ObservableObject {
         let input = try JSONEncoder().encode(JSONValue.object(["action": .string(action), "params": .object(params)]))
         let data: Data
         do {
-            if usesNativeTransport && action == "search" {
-                data = try await Self.searchTransport(input)
-            } else {
-                data = try await transport(input)
-            }
+            if routed {
+                guard revision == serviceRevision else { throw CancellationError() }
+                let id = UUID()
+                let operation = Task<Data, Error> { [self] in
+                    try Task.checkCancellation()
+                    if usesNativeTransport && action == "search" { return try await Self.searchTransport(input) }
+                    return try await transport(input)
+                }
+                requests[id] = operation
+                defer { requests[id] = nil }
+                data = try await withTaskCancellationHandler { try await operation.value } onCancel: { operation.cancel() }
+                guard revision == serviceRevision else { throw CancellationError() }
+            } else { data = try await transport(input) }
         }
         catch is CancellationError { throw CancellationError() }
         catch let error as URLError { throw error }
@@ -456,6 +529,10 @@ final class NativeClient: ObservableObject {
         do {
             let result = try await request("sources")
             sources = try result["sources"].decoded([NativeSource].self)
+            if mode == .enhanced && !sources.contains(where: { $0.search && provider.permits($0.id) }) {
+                switchService(.classic)
+                serviceIssue = "增强服务不可用，已恢复经典模式。"
+            }
             defaultSources = (try? result["defaults"].decoded([String].self)) ?? []
             qrSources = (try? result["qr_sources"].decoded([String].self)) ?? []
             async let library: Void = loadLibrary()
@@ -486,7 +563,7 @@ final class NativeClient: ObservableObject {
     /// All real capabilities, with local music kept outside online account settings.
     var searchSources: [NativeSource] {
         var seen: Set<String> = ["local"]
-        let online = sources.filter { $0.search && !$0.id.isEmpty && seen.insert($0.id).inserted }
+        let online = sources.filter { provider.permits($0.id) && $0.search && !$0.id.isEmpty && seen.insert($0.id).inserted }
         return online + [NativeSource(id: "local", name: "本地音乐", album: false)]
     }
     struct SearchHealth {
@@ -509,9 +586,11 @@ final class NativeClient: ObservableObject {
 
     func search(query: String, type: String = "song", sources: [String], deferRanking: Bool = false) async throws -> NativeSearchResult {
         if isOfflinePreview { return NativeSearchResult(songs: type == "song" ? previewSongs : [], playlists: type == "song" ? [] : collections) }
-        if usesNativeTransport, sources == ["apple"], type == "song", MusicAccounts.shared.summary("apple").connection == .connected,
+        let revision = serviceRevision
+        if usesNativeTransport, sources == ["apple"], provider.permits("apple"), type == "song", MusicAccounts.shared.summary("apple").connection == .connected,
            !query.hasPrefix("http://"), !query.hasPrefix("https://"), !query.hasPrefix("spotify:") {
             let value = try await MusicAccounts.shared.catalogSongs(query: query, offset: 0)
+            guard revision == serviceRevision else { throw CancellationError() }
             let songs = value["data"].arrayValue.compactMap { row -> Song? in
                 let id = row["id"].stringValue, info = row["attributes"]
                 guard !id.isEmpty, !info["name"].stringValue.isEmpty else { return nil }
@@ -580,6 +659,7 @@ final class NativeClient: ObservableObject {
             value.successfulSources = 1; update(value); return
         }
         if sources.isEmpty { try await loadBootstrap() }
+        let revision = serviceRevision
         let available = searchSources.filter { type == "song" ? $0.search : (type == "album" ? $0.album : $0.playlist) }.map(\.id)
         let chosen = Array(Set(selected.isEmpty ? available : selected.filter { available.contains($0) })).sorted { a, b in
             let priority = ["local", "apple", "kugou", "kuwo", "qq", "netease", "spotify"]
@@ -638,6 +718,7 @@ final class NativeClient: ObservableObject {
                     lastPublication = Date()
                 }
                 guard !Task.isCancelled else { group.cancelAll(); break }
+                guard revision == serviceRevision else { group.cancelAll(); break }
                 update(combined)
                 if completed == chosen.count { group.cancelAll(); break }
             }
@@ -892,7 +973,7 @@ extension NativeClient {
             return
         }
         let generation = discoveryGeneration
-        let keys = ["recommend:netease", "recommend:qq", "toplists:netease"]
+        let keys = provider.discovery(sources)
         for item in keys {
             if let cached = discoveryCache[item], Date().timeIntervalSince(cached.saved) >= 86400 {
                 discoveryCache[item] = nil; discoveryValues[item] = nil
@@ -962,9 +1043,10 @@ extension NativeClient {
     }
 
     private func rebuildDiscovery() {
-        let recommendations = ["recommend:netease", "recommend:qq"].compactMap { discoveryValues[$0] }
+        let keys = provider.discovery(sources)
+        let recommendations = keys.filter { $0.hasPrefix("recommend:") }.compactMap { discoveryValues[$0] }
         discoveryPlaylists = recommendations.flatMap { (try? $0["playlists"].decoded([NativeCollection].self)) ?? [] }
         discoverySongs = recommendations.flatMap { (try? decodeSongs($0["songs"])) ?? [] }
-        discoveryCharts = (try? discoveryValues["toplists:netease"]?["toplists"].decoded([NativeTopList].self)) ?? []
+        discoveryCharts = keys.filter { $0.hasPrefix("toplists:") }.flatMap { (try? discoveryValues[$0]?["toplists"].decoded([NativeTopList].self)) ?? [] }
     }
 }

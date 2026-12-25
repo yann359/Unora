@@ -49,7 +49,12 @@ final class AppModel: ObservableObject {
             self.audio = AudioEngine(files: AudioFiles { song, _ in
                 AssetDescriptor(url: url, headers: [:], temporary: "", source: song.source, id: song.id)
             })
-        } else { self.audio = AudioEngine() }
+        } else {
+            let router = client
+            self.audio = AudioEngine(files: AudioFiles { song, fallback in
+                try await router.resolvePlayback(song, fallback: fallback)
+            })
+        }
         queueObservation = self.audio.$songs.map { !$0.isEmpty }.removeDuplicates().sink { [weak self] in
             self?.hasPlayer = $0
         }

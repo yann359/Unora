@@ -53,6 +53,7 @@ struct SearchScreen: View {
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
         }
+        .onChange(of: client.serviceRevision) { _, _ in session.suspend(); search(refresh: true) }
         .scrollDismissesKeyboard(.interactively)
         .background(MusicDesign.canvas(scheme)).navigationTitle("搜索").navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: typeSize.isAccessibilitySize ? "搜索音乐" : "歌曲、歌手、专辑或歌单")
