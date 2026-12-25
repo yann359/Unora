@@ -12,9 +12,13 @@ struct OfflinePlugin {
     static let entry = """
     module.exports.activate = function(coda) {
       coda.sources.register({id: sourceID, capabilities: {
-        'search@1': {searchSongs: (q,limit,offset) => catalog.filter(x => (x.title+' '+x.artist+' '+x.alias).toLowerCase().includes(q.toLowerCase())).slice(offset,offset+limit)},
-        'lyrics@1': {getLyrics: song => catalog.find(x => x.id === song.id)?.lyrics || ''},
-        'playback.audio@1': {getAudioSource: song => ({id:song.id})}
+        'search@1': {searchSongs: (q,limit,offset) => {
+          const rows = catalog.filter(x => (x.title+' '+x.artist+' '+x.alias).toLowerCase().includes(q.toLowerCase()));
+          const items = rows.slice(offset,offset+limit).map(x => ({id:x.id, title:x.title, artists:[{name:x.artist}], album:{name:x.album}, durationMs:x.durationMs}));
+          return {items, total:rows.length, hasMore:offset+limit<rows.length};
+        }},
+        'lyrics@1': {getLyrics: song => ({lrc:catalog.find(x => x.id === song.id)?.lyrics || ''})},
+        'playback.audio@1': {qualities:['standard'], getAudioSource: song => ({url:'unora-local://track/'+song.id, quality:'standard'})}
       }});
     };
     """
@@ -107,9 +111,9 @@ struct OfflinePlugin {
                         let caps;
                         \(Self.entry)
                         module.exports.activate({sources:{register:s=>{if(s.id===sourceID)caps=s.capabilities;}}});
-                        JSON.stringify(op==='search' ? caps['search@1'].searchSongs(input,100,0).map(x=>x.id)
-                          : op==='lyrics' ? caps['lyrics@1'].getLyrics({id:input})
-                          : caps['playback.audio@1'].getAudioSource({id:input}).id);
+                        JSON.stringify(op==='search' ? caps['search@1'].searchSongs(input,100,0).items.map(x=>x.id)
+                          : op==='lyrics' ? caps['lyrics@1'].getLyrics({id:input}).lrc
+                          : caps['playback.audio@1'].getAudioSource({id:input}).url);
                         """
                         guard let str = context.evaluateScript(code)?.toString(), context.exception == nil else { throw MusicAccountError.service }
                         gate.finish(.success(Data(str.utf8)))

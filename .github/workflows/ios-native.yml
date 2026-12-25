@@ -39,8 +39,6 @@ jobs:
           DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,re,sys; d=json.load(sys.stdin); candidates=[(tuple(map(int,re.findall(r"\d+",runtime))),x["name"]=="iPhone 17 Pro Max",x["udid"]) for runtime,devices in d["devices"].items() if "iOS-" in runtime and int(re.search(r"iOS-(\d+)",runtime).group(1))>=26 for x in devices if x["name"].startswith("iPhone")]; assert candidates,"No iOS 26+ iPhone simulator installed"; print(max(candidates)[2])')
           STATE=$(xcrun simctl list devices -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["state"] for devices in d["devices"].values() for x in devices if x["udid"]==sys.argv[1]))' "$DEVICE_ID")
           if [ "$STATE" != Booted ]; then xcrun simctl boot "$DEVICE_ID"; fi
-          xcrun simctl bootstatus "$DEVICE_ID" -b | tee ios/build/simulator-boot.log
-          xcrun simctl spawn "$DEVICE_ID" launchctl print system > ios/build/simulator-services.log
           echo "DEVICE_ID=$DEVICE_ID" >> "$GITHUB_ENV"
       - name: Verify Go and JavaScript bridge
         run: |
@@ -73,6 +71,11 @@ jobs:
           compression-level: 0
       - name: Build Go library for simulator
         run: bash ios/scripts/build-go.sh simulator
+      - name: Wait for simulator services
+        timeout-minutes: 15
+        run: |
+          xcrun simctl bootstatus "$DEVICE_ID" -b | tee ios/build/simulator-boot.log
+          xcrun simctl spawn "$DEVICE_ID" launchctl print system > ios/build/simulator-services.log
       - name: Test native queue in simulator
         timeout-minutes: 10
         run: |

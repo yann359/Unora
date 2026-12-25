@@ -20,6 +20,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var hasPlayer = false
     private static let tabKey = "unora.navigation.selectedTab"
     private let navigationDefaults: UserDefaults?
+    private var serviceObservation: AnyCancellable?
     private var queueObservation: AnyCancellable?
     private var starting = false
     private var ai: NativeAIConnection?
@@ -54,6 +55,9 @@ final class AppModel: ObservableObject {
             self.audio = AudioEngine(files: AudioFiles { song, fallback in
                 try await router.resolvePlayback(song, fallback: fallback)
             })
+        }
+        serviceObservation = client.$serviceRevision.dropFirst().sink { [weak self] _ in
+            self?.audio.refreshPendingSources()
         }
         queueObservation = self.audio.$songs.map { !$0.isEmpty }.removeDuplicates().sink { [weak self] in
             self?.hasPlayer = $0

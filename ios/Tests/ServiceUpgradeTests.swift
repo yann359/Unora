@@ -56,7 +56,7 @@ import XCTest
         let lyric = try await p.invoke("lyrics", "test")
         XCTAssertTrue(try JSONDecoder().decode(String.self, from: lyric).contains("<00:02.00>"))
         let playback = try await p.invoke("playback", "test")
-        XCTAssertEqual(try JSONDecoder().decode(String.self, from: playback), "test")
+        XCTAssertEqual(try JSONDecoder().decode(String.self, from: playback), "unora-local://track/test")
         do { _ = try await p.invoke("search", "", timeout: 0); XCTFail("expected timeout") } catch {}
         XCTAssertThrowsError(try OfflinePlugin(Data(p.archive.dropLast(24))))
         XCTAssertThrowsError(try manager.install(p))

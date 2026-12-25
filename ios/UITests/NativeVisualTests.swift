@@ -4,7 +4,8 @@ final class NativeVisualTests: XCTestCase {
     func testEnhancedDiscoveryAndAccounts() {
         let app = open("light", extra: ["--ui-enhanced"])
         defer { app.terminate() }
-        XCTAssertTrue(app.staticTexts["听歌模式"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["专属精选推荐"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "本地音乐")).firstMatch.waitForExistence(timeout: 6))
         capture("beta-recommend")
         app.tabBars.buttons["探索"].tap()
         XCTAssertTrue(app.buttons["local:preview-firstlight:"].exists || app.staticTexts["第一缕晨光"].waitForExistence(timeout: 6) || app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "第一缕晨光")).firstMatch.exists)

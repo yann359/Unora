@@ -309,8 +309,8 @@ final class NativeClient: ObservableObject {
         serviceIssue = nil
         for request in requests.values { request.cancel() }
         requests.removeAll()
-        serviceRevision += 1
         invalidateDiscovery()
+        serviceRevision += 1
     }
 
     func resolvePlayback(_ song: Song, fallback: Bool) async throws -> AssetDescriptor {
@@ -321,7 +321,7 @@ final class NativeClient: ObservableObject {
             // A plugin may confirm a local identity only. Never trust a plugin URL or file path.
             do {
                 let id = try JSONDecoder().decode(String.self, from: await plugin.invoke("playback", record.id))
-                if id != record.id { plugins.diagnosis = "插件曲目标识不符，已恢复本地播放。" }
+                if id != "unora-local://track/" + record.id { plugins.diagnosis = "插件曲目标识不符，已恢复本地播放。" }
             } catch { plugins.diagnosis = "插件响应异常，已恢复本地播放。" }
             try Task.checkCancellation()
         }
@@ -344,8 +344,6 @@ final class NativeClient: ObservableObject {
     init(cacheURL: URL? = nil, preferences: UserDefaults? = nil, detailCacheURL: URL? = nil, spotifyAuthorization: ((Bool) async throws -> Void)? = nil, transport: Transport? = nil) {
         let prefs = preferences ?? (transport == nil && !ProcessInfo.processInfo.arguments.contains("--ui-testing") ? UserDefaults.standard : nil)
         self.preferences = prefs
-        mode = prefs?.string(forKey: "music.service.mode").flatMap(MusicServiceMode.init(rawValue:)) ?? .classic
-        disabled = Set(prefs?.stringArray(forKey: "music.service.disabled") ?? [])
         detailStore = DetailStore(url: detailCacheURL ?? (transport == nil ? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("NativeDetails-v1.json") : nil))
         usesNativeTransport = transport == nil
         if let spotifyAuthorization { self.spotifyAuthorization = spotifyAuthorization }
@@ -353,6 +351,8 @@ final class NativeClient: ObservableObject {
         else { self.spotifyAuthorization = nil }
         self.transport = transport ?? Self.goTransport
         discoveryCacheURL = cacheURL ?? (transport == nil ? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("NativeDiscovery-v1.json") : nil)
+        mode = prefs?.string(forKey: "music.service.mode").flatMap(MusicServiceMode.init(rawValue:)) ?? .classic
+        disabled = Set(prefs?.stringArray(forKey: "music.service.disabled") ?? [])
         if let url = discoveryCacheURL, let data = try? Data(contentsOf: url), data.count <= 4 * 1024 * 1024,
            let cached = try? JSONDecoder().decode([String: DiscoveryCacheEntry].self, from: data) {
             discoveryCache = cached.filter { Date().timeIntervalSince($0.value.saved) >= 0 && Date().timeIntervalSince($0.value.saved) < 86400 }
@@ -457,12 +457,18 @@ final class NativeClient: ObservableObject {
         let revision = serviceRevision
         var params = params
         if routed && mode == .enhanced {
+            if action == "switch_source.candidates" || (action == "search" && params["sources"]?.arrayValue.isEmpty != false) {
+                let allowed = sources.filter { $0.search && provider.permits($0.id) }.map { JSONValue.string($0.id) }
+                guard !allowed.isEmpty else { throw NativeError.message("暂无启用的搜索平台。") }
+                params["sources"] = .array(allowed)
+            }
             if let requested = params["sources"]?.arrayValue, !requested.isEmpty {
                 let allowed = requested.filter { provider.permits($0.stringValue) }
                 guard !allowed.isEmpty else { throw NativeError.message("所选平台已停用。") }
                 params["sources"] = .array(allowed)
             }
-            for source in [params["source"], params["target"], params["song"]?["source"]] {
+            let checkSong = !["switch_source", "switch_source.candidates"].contains(action)
+            for source in [params["source"], params["target"], checkSong ? params["song"]?["source"] : nil] {
                 if let source, !provider.permits(source.stringValue) { throw NativeError.message("该平台已停用。") }
             }
         }
@@ -472,6 +478,7 @@ final class NativeClient: ObservableObject {
         if let prepare = spotifyAuthorization, spotify {
             do { try await prepare(false) }
             catch {
+                guard !routed || revision == serviceRevision else { throw CancellationError() }
                 let remaining = (params["sources"]?.arrayValue ?? []).filter { $0 != .string("spotify") }
                 guard !requiresSpotify, !remaining.isEmpty else { throw error }
                 var subset = params; subset["sources"] = .array(remaining)
@@ -521,6 +528,7 @@ final class NativeClient: ObservableObject {
                     available["errors"] = .array(sourceErrors.map { $0.stringValue.contains("Spotify API HTTP 401") ? .string("Spotify 授权暂不可用，其他来源仍可使用。") : $0 })
                     return available
                 }
+                guard !routed || revision == serviceRevision else { throw CancellationError() }
                 return try await request(action, params: params, retrySpotify: false)
             }
             if usesNativeTransport { await MusicAccounts.shared.expireSpotify() }

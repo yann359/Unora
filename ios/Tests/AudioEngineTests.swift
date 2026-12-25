@@ -207,6 +207,33 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertEqual(engine.player.rate, 0)
     }
 
+    func testSwitchModesWhilePlayingKeepsItemAndQueue() async throws {
+        let url = try fixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let engine = AudioEngine(files: AudioFiles { song, _ in
+            AssetDescriptor(url: url, headers: [:], temporary: "", source: song.source, id: song.id)
+        })
+        defer { engine.shutdown() }
+        let model = AppModel(audio: engine)
+        model.client.loadOfflinePreview()
+        let list = songs()
+        engine.playSongs(list)
+        for _ in 0..<80 where !engine.isPlaying { try await Task.sleep(for: .milliseconds(50)) }
+        let item = try XCTUnwrap(engine.player.currentItem)
+        XCTAssertTrue(engine.isPlaying)
+        for _ in 0..<10 {
+            model.client.switchService(.enhanced)
+            model.client.switchService(.classic)
+        }
+        XCTAssertTrue(engine.player.currentItem === item)
+        XCTAssertEqual(engine.songs, list)
+        XCTAssertTrue(engine.showsPauseControl)
+        engine.pause()
+        model.client.switchService(.enhanced)
+        XCTAssertFalse(engine.showsPauseControl)
+        XCTAssertTrue(engine.player.currentItem === item)
+    }
+
     func testManualSourceReplacementPreservesQueueAndPausedPosition() async throws {
         let url = try fixture()
         defer { try? FileManager.default.removeItem(at: url) }

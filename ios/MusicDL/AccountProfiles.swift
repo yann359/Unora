@@ -29,7 +29,7 @@ extension AccountConnection {
         case .unavailable, .failed: return "平台暂不可用"
         case .configurationUnavailable: return "当前版本暂不支持"
         case .disconnected:
-            return source.qrLogin || ["apple", "spotify"].contains(source.id) ? "未连接" : "当前版本暂不支持"
+            return ["apple", "spotify", "netease", "kugou", "soda", "bilibili"].contains(source.id) ? "未连接" : "当前版本暂不支持"
         }
     }
 }

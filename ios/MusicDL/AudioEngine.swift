@@ -369,6 +369,14 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         return loop == "all" ? 0 : nil
     }
 
+    /// Preserve the sounding item, timebase and playback intent. Re-resolve only
+    /// unplayed items so a late response cannot enqueue the previous service.
+    func refreshPendingSources() {
+        guard !songs.isEmpty, player.currentItem != nil || preparing else { return }
+        let keep = player.currentItem != nil
+        rebuild(keepingCurrent: keep, position: keep ? 0 : savedPosition)
+    }
+
     private func rebuild(keepingCurrent: Bool, position: Double = 0, forceFallback: Bool = false) {
         recoveryWatchdog?.cancel(); recoveryWatchdog = nil
         playbackError = nil

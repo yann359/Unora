@@ -115,7 +115,7 @@ struct Recommendations: View {
                 }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             }.frame(width: w, height: w * 4/3).foregroundStyle(.white)
                 .clipShape(RoundedRectangle(cornerRadius: 24)).shadow(color: .black.opacity(0.12), radius: 10, y: 5)
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).accessibilityLabel(name + " · 推荐")
     }
 }
 
