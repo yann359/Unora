@@ -1,5 +1,13 @@
 # Unora 开发交接
 
+## 1.4.0 分支测试 · 未发布
+
+基线 9b17428。沿用同一 AudioEngine、Go 授权与资料库，切换时取消查询、隔离响应和失效缓存。经典为默认，增强模式把前两个标签换成推荐和探索。用真实推荐或歌单填充卡片，场景按主题搜索歌单，榜单只显示平台提供的数据。参考 Coda v0.1.7（1e8deb626ff2b2d270bd967a2a9e1c8f674b8c4c）的 iOS 截图、账号、插件与歌词源码。平台实现位于独立 coda-plugins 仓库，未安装。保留原数据库和旧钥匙串，新增可选的设备专属账号副本。
+
+插件仅支持 ios/Examples 中的离线模板。以 JSON 目录和经过审核的固定 JS 入口注册 search@1、lyrics@1、playback.audio@1。只认已导入的本地录音，最终地址由宿主解析，不能借此添加外部音源。手动导入 catalog-1，确认后启用并诊断，再导入 catalog-2 可测试回退。上限 512 KB，目录最多 100 首，独立 JSContext、串行执行、1 秒结果期限，超时丢弃结果，不执行外部任意代码。签名校验不代表作者可信。索引需 HTTPS 直链及包体 SHA-256。
+
+首次本地基线检查通过 Go 四包、JS 6 项和打包脚本 7 项。最终以分支 Actions 为准。真机待验包括重签覆盖安装与账号恢复、真实授权、锁屏、长播、蓝牙及 AirPlay、内存、帧率和能耗。异常先在「我的」切回经典。未更改 Latest。
+
 ## 1.3.0 · Build 122 · 音乐账号连接专项
 
 [正式发布](https://github.com/yann359/Unora/releases/tag/ios-v1.3.0) · [未签名 IPA](https://github.com/yann359/Unora/releases/download/ios-v1.3.0/Unora-v1.3.0-Build122.ipa) · [构建与测试](https://github.com/yann359/Unora/actions/runs/48956186480)

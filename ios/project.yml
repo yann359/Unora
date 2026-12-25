@@ -42,7 +42,11 @@ targets:
   MusicDLTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests]
+    sources:
+      - path: Tests
+      - path: Examples
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: MusicDL
     settings:

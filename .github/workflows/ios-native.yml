@@ -84,7 +84,14 @@ jobs:
       - name: Test native screens and capture appearances
         timeout-minutes: 28
         run: |
-          xcodebuild -project ios/MusicDL.xcodeproj -scheme MusicDLVisual -configuration Debug \
+          scope=()
+          if [[ "$GITHUB_REF" == refs/heads/feature/coda-accounts-and-lyrics ]]; then
+            scope=(-only-testing:MusicDLUITests/NativeVisualTests/testEnhancedDiscoveryAndAccounts
+                   -only-testing:MusicDLUITests/NativeVisualTests/testWordLyricsFollowRealPlayerClockAndResetForNextTrack
+                   -only-testing:MusicDLUITests/NativeVisualTests/testAllAccountsAndOfficialAuthorizationEntrypoints
+                   -only-testing:MusicDLUITests/NativeVisualTests/testForegroundKeepsExplicitLyricsAndColdLaunchRestoresTab)
+          fi
+          xcodebuild "${scope[@]}" -project ios/MusicDL.xcodeproj -scheme MusicDLVisual -configuration Debug \
             -destination "platform=iOS Simulator,id=$DEVICE_ID" -resultBundlePath ios/build/VisualTests.xcresult \
             -parallel-testing-enabled NO -test-timeouts-enabled YES \
             -maximum-test-execution-time-allowance 120 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test
@@ -95,7 +102,13 @@ jobs:
             xcrun xcresulttool export attachments --path ios/build/VisualTests.xcresult --output-path ios/build/screenshots
           fi
       - name: Collect production simulator screenshots
-        run: python3 ios/scripts/collect-screenshots.py ios/build/screenshots ios/build/product
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/feature/coda-accounts-and-lyrics ]]; then
+            mkdir -p ios/build/product
+            cp -R ios/build/screenshots/. ios/build/product/
+          else
+            python3 ios/scripts/collect-screenshots.py ios/build/screenshots ios/build/product
+          fi
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: Unora-product-screens

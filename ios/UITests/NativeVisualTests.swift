@@ -1,6 +1,25 @@
 import XCTest
 
 final class NativeVisualTests: XCTestCase {
+    func testEnhancedDiscoveryAndAccounts() {
+        let app = open("light", extra: ["--ui-enhanced"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.staticTexts["听歌模式"].waitForExistence(timeout: 8))
+        capture("beta-recommend")
+        app.tabBars.buttons["探索"].tap()
+        XCTAssertTrue(app.buttons["local:preview-firstlight:"].exists || app.staticTexts["第一缕晨光"].waitForExistence(timeout: 6) || app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "第一缕晨光")).firstMatch.exists)
+        capture("beta-explore")
+        app.tabBars.buttons["我的"].tap()
+        XCTAssertTrue(app.buttons["插件管理"].waitForExistence(timeout: 6))
+        app.buttons["插件管理"].tap()
+        XCTAssertTrue(app.navigationBars["插件管理"].waitForExistence(timeout: 6))
+        capture("beta-plugins")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["音源账号"].tap()
+        XCTAssertTrue(app.navigationBars["音源账号"].waitForExistence(timeout: 6))
+        capture("beta-accounts")
+    }
+
     func testRealPlaylistTextImportAndRelaunchPersistence() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-native-startup", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]

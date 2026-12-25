@@ -147,3 +147,18 @@ func TestNativeLyricCacheRejectsExpiredAndMismatchedFiles(t *testing.T) {
 		t.Fatal("stale/mismatched cache accepted")
 	}
 }
+
+func TestDirectLyricRejectsCachedFallback(t *testing.T) {
+	old := nativeLyricProvider
+	t.Cleanup(func() { nativeLyricProvider = old })
+	nativeLyricProvider = func(string) func(*model.Song) (string, error) {
+		return func(*model.Song) (string, error) { return "[00:01]direct", nil }
+	}
+	song := &model.Song{ID: "test", Source: "qq"}
+	dir := t.TempDir()
+	writeNativeLyricCache(dir, nativeLyricIdentity(song), nativeLyricDocument{Text: "[00:01]other"})
+	got, err := nativeLyricsWithPolicy(song, dir, true)
+	if err != nil || !got.SameTrack || got.Text != "[00:01]direct" {
+		t.Fatal("wrong lyric origin")
+	}
+}
