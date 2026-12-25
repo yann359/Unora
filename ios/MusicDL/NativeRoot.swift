@@ -24,6 +24,7 @@ struct MusicDLApp: App {
 }
 
 struct NativeRoot: View {
+    @EnvironmentObject private var client: NativeClient
     @Environment(\.scenePhase) private var phase
     @EnvironmentObject private var model: AppModel
     @Environment(\.colorScheme) private var scheme
@@ -81,8 +82,16 @@ struct NativeRoot: View {
     }
     private var tabs: some View {
         TabView(selection: $model.selectedTab) {
-            stack { DiscoverScreen() }.tabItem { Label("发现", systemImage: "rectangle.grid.1x2") }.tag(0)
-            stack { SearchScreen() }.tabItem { Label("搜索", systemImage: "magnifyingglass") }.tag(1)
+            stack {
+                if client.mode == .enhanced { Recommendations() } else { DiscoverScreen() }
+            }.tabItem {
+                if client.mode == .enhanced { Label("推荐", systemImage: "house") }
+                else { Label("发现", systemImage: "rectangle.grid.1x2") }
+            }.tag(0)
+            stack { SearchScreen() }.tabItem {
+                if client.mode == .enhanced { Label("探索", systemImage: "safari") }
+                else { Label("搜索", systemImage: "magnifyingglass") }
+            }.tag(1)
             stack { LibraryScreen() }.tabItem { Label("音乐库", systemImage: "books.vertical") }.tag(2)
             stack { ProfileScreen() }.tabItem { Label("我的", systemImage: "person.crop.circle") }.tag(3)
         }

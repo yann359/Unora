@@ -27,10 +27,15 @@ struct SearchScreen: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                filters
-                if session.phase == .idle {
+                if client.mode == .enhanced && session.phase == .idle && query.isEmpty {
+                    ExploreShelf(recent: recent, search: { query = $0 })
+                    filters
+                    if !recent.isEmpty { history }
+                } else if session.phase == .idle {
+                    filters
                     history
                 } else {
+                    filters
                     if session.loading {
                         HStack(spacing: 10) {
                             ProgressView()
@@ -55,7 +60,7 @@ struct SearchScreen: View {
         }
         .onChange(of: client.serviceRevision) { _, _ in session.suspend(); search(refresh: true) }
         .scrollDismissesKeyboard(.interactively)
-        .background(MusicDesign.canvas(scheme)).navigationTitle("搜索").navigationBarTitleDisplayMode(.inline)
+        .background(MusicDesign.canvas(scheme)).navigationTitle(client.mode == .enhanced ? "探索" : "搜索").navigationBarTitleDisplayMode(client.mode == .enhanced ? .large : .inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: typeSize.isAccessibilitySize ? "搜索音乐" : "歌曲、歌手、专辑或歌单")
         .searchSuggestions {
             ForEach(matchingHistory.prefix(4), id: \.self) { term in
