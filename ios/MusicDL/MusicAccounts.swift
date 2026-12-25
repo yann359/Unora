@@ -173,6 +173,7 @@ final class MusicAccounts: ObservableObject {
             let report = try await oauth.accessReport(issued)
             guard generation == expected, !Task.isCancelled else { return }
             try storage.write(issued)
+            activeSlot = nil
             defaults.set(false, forKey: "account.spotify.requiresReauth")
             tokens = issued
             try await installSession(issued.access, issued.expires)
@@ -185,6 +186,28 @@ final class MusicAccounts: ObservableObject {
             } else { await spotifyFailure(error) }
         }
     }
+    private var activeSlot: AccountSlot?
+
+    func saveSpotify(to slot: AccountSlot) throws {
+        guard slot.platform == "spotify", let tokens, tokens.clientID == spotifyClientID else { throw MusicAccountError.storage }
+        try slot.spotify.write(tokens)
+        activeSlot = slot
+    }
+
+    func activate(_ slot: AccountSlot) async throws {
+        guard !restoring, !disconnecting, refreshing == nil, summary("spotify").connection != .authorizing,
+              slot.platform == "spotify", let saved = try slot.spotify.read(),
+              saved.clientID == spotifyClientID, !saved.refresh.isEmpty else { throw MusicAccountError.storage }
+        generation += 1
+        try await installSession("", Date(timeIntervalSince1970: 0))
+        try storage.write(saved)
+        activeSlot = slot
+        tokens = saved
+        defaults.set(false, forKey: "account.spotify.requiresReauth")
+        summaries["spotify"] = MusicAccountSummary(connection: .unverified)
+        await restoreSpotify()
+    }
+
     func cancelSpotify() { browser.cancel() }
 
     func prepareSpotifySession(force: Bool = false) async throws {
@@ -206,6 +229,9 @@ final class MusicAccounts: ObservableObject {
                 }
                 guard generation == expected else { throw CancellationError() }
                 try storage.write(valid); tokens = valid
+                if let slot = activeSlot, let snapshot = try? slot.spotify.read(), snapshot == current {
+                    try? slot.spotify.write(valid)
+                }
             }
             guard generation == expected else { throw CancellationError() }
             try await installSession(valid.access, valid.expires)
@@ -220,7 +246,7 @@ final class MusicAccounts: ObservableObject {
         guard !disconnecting else { return false }
         disconnecting = true
         defer { disconnecting = false }
-        generation += 1; browser.cancel(); refreshing?.cancel(); refreshing = nil; tokens = nil
+        generation += 1; activeSlot = nil; browser.cancel(); refreshing?.cancel(); refreshing = nil; tokens = nil
         defaults.set(true, forKey: "account.spotify.requiresReauth")
         summaries["spotify"] = MusicAccountSummary(connection: .authorizing, detail: "正在清理本机授权…")
         var cleared = true

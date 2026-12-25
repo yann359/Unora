@@ -28,6 +28,7 @@ for name, module in sorted(modules.items()):
         raise SystemExit(f"Missing license text for linked module: {name}")
     for license_file in licenses:
         parts.extend([f"\n--- {license_file.name} ---\n", license_file.read_text(encoding="utf-8", errors="replace")])
+parts.append((root / "ios/NOTICE.md").read_text())
 target = root / "ios/MusicDL/ThirdPartyNotices.txt"
 for bundled in sorted((root / "internal/web/templates/static/vendor/licenses").iterdir()):
     if bundled.is_file():

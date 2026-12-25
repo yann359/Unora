@@ -47,6 +47,13 @@ struct AccountsScreen: View {
     var body: some View {
         List {
             let priority = ["apple", "qq", "spotify", "netease", "soda", "kuwo"]
+            if client.mode == .enhanced {
+                Section {
+                    Label(client.networkAvailable ? "网络已连接" : "当前离线", systemImage: client.networkAvailable ? "wifi" : "wifi.slash")
+                    Text("授权、个人歌单、收藏和单曲播放分别验证。点击平台管理本机账号。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
             Section("我的音乐账号") {
                 ForEach(priority.compactMap { id in client.sources.first { $0.id == id } }) { source in accountRow(source) }
             }
@@ -67,7 +74,12 @@ struct AccountsScreen: View {
                         Text(name).font(.caption).foregroundStyle(.secondary)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                AccountStatusLabel(summary: accounts.summary(source.id), pendingConfiguration: source.id == "spotify" && !accounts.spotifyConfigured)
+                if client.mode == .enhanced {
+                    Text(source.id == "spotify" && !accounts.spotifyConfigured ? "待配置" : accounts.summary(source.id).connection.status(for: source))
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    AccountStatusLabel(summary: accounts.summary(source.id), pendingConfiguration: source.id == "spotify" && !accounts.spotifyConfigured)
+                }
             }
         }.accessibilityIdentifier("account-source-" + source.id)
     }

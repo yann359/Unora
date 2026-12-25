@@ -14,3 +14,7 @@ Unora 由 yann359 独立维护，原生客户端源自 [guohuiyuan/go-music-dl](
 **音乐和账号权限**。推荐、封面、搜索结果和歌词由各来源按请求提供，权利归相应权利人。仓库的软件许可证仅适用于其覆盖的代码。自行确认每首作品的聆听、导入、下载、同步或再分发权限。Jamendo 曲目的使用范围取决于各曲目标注的许可。UI 回归用的测试元数据和静音文件在隔离测试模式使用。
 
 Apple Music 原生授权取决于 MusicKit 资格、用户许可及签名。Spotify 使用 PKCE 和开发者登记的应用。兼容适配器的存在无法证明平台批准了本项目，也无法保证每个地区或账号都能访问。个人侧载验收只应使用自有账号及获准的内容。参见[账号与平台矩阵](docs/music-account-connection-matrix.md)、[MusicKit](https://developer.apple.com/musickit/) 和 [Spotify 开发者政策](https://developer.spotify.com/policy)。
+
+### Coda 插件包兼容
+
+Copyright © Wow-CaiCai and Coda contributors. [Coda v0.1.7](https://github.com/Wow-CaiCai/Coda/tree/1e8deb626ff2b2d270bd967a2a9e1c8f674b8c4c) · GNU AGPL v3（全文见 LICENSE）。ios/MusicDL/PluginArchive.swift 和 PluginManifest.swift 改编自 Sources/Coda/Core/Plugins 下同名文件，限制包大小、权限和能力，改为内存解包。其余界面与动画在 Unora 实现。未引入 Coda 的第三方音频、歌词、图标和更新组件，未捆绑外部平台插件。

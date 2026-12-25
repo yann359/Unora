@@ -52,6 +52,9 @@ struct ServicePicker: View {
         }
         .accessibilityIdentifier("service-mode")
         .sensoryFeedback(.selection, trigger: client.mode)
+        if client.mode == .enhanced {
+            NavigationLink { PluginScreen(plugins: client.plugins) } label: { Label("插件管理", systemImage: "puzzlepiece.extension") }
+        }
         if let issue = client.serviceIssue { Text(issue).font(.footnote).foregroundStyle(.secondary) }
     }
 }

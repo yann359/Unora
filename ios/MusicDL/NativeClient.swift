@@ -270,6 +270,8 @@ final class NativeClient: ObservableObject {
     @Published private(set) var discoverySongs: [Song] = []
     @Published private(set) var discoveryFailures: [String: String] = [:]
     @Published private(set) var discoveryLoading = false
+    lazy var plugins = MusicPlugins()
+    var activePlugins: [OfflinePlugin] { mode == .enhanced ? plugins.enabled : [] }
     @Published private(set) var mode: MusicServiceMode = .classic
     @Published private(set) var serviceRevision = 0
     @Published private(set) var serviceIssue: String?
@@ -313,6 +315,16 @@ final class NativeClient: ObservableObject {
 
     func resolvePlayback(_ song: Song, fallback: Bool) async throws -> AssetDescriptor {
         let revision = serviceRevision
+        if ["local", "local-file"].contains(song.source),
+           let plugin = activePlugins.first(where: { $0.records.contains(where: { $0.matches(song) }) }),
+           let record = plugin.records.first(where: { $0.matches(song) }) {
+            // A plugin may confirm a local identity only. Never trust a plugin URL or file path.
+            do {
+                let id = try JSONDecoder().decode(String.self, from: await plugin.invoke("playback", record.id))
+                if id != record.id { plugins.diagnosis = "插件曲目标识不符，已恢复本地播放。" }
+            } catch { plugins.diagnosis = "插件响应异常，已恢复本地播放。" }
+            try Task.checkCancellation()
+        }
         let result = try await provider.resolve(song, fallback: fallback)
         guard revision == serviceRevision else { throw CancellationError() }
         return result
@@ -564,7 +576,8 @@ final class NativeClient: ObservableObject {
     var searchSources: [NativeSource] {
         var seen: Set<String> = ["local"]
         let online = sources.filter { provider.permits($0.id) && $0.search && !$0.id.isEmpty && seen.insert($0.id).inserted }
-        return online + [NativeSource(id: "local", name: "本地音乐", album: false)]
+        let catalogs = activePlugins.map { NativeSource(id: $0.sourceID, name: $0.manifest.name.localized, album: false, playlist: false) }
+        return online + catalogs + [NativeSource(id: "local", name: "本地音乐", album: false)]
     }
     struct SearchHealth {
         let checked: Date
@@ -587,6 +600,14 @@ final class NativeClient: ObservableObject {
     func search(query: String, type: String = "song", sources: [String], deferRanking: Bool = false) async throws -> NativeSearchResult {
         if isOfflinePreview { return NativeSearchResult(songs: type == "song" ? previewSongs : [], playlists: type == "song" ? [] : collections) }
         let revision = serviceRevision
+        if type == "song", let plugin = activePlugins.first(where: { sources == [$0.sourceID] }) {
+            let ids = try JSONDecoder().decode([String].self, from: await plugin.invoke("search", query))
+            try await loadLocalMusic()
+            guard revision == serviceRevision else { throw CancellationError() }
+            let matches = plugin.records.filter { ids.contains($0.id) }
+            let songs = localSongs.filter { song in matches.contains { $0.matches(song) } }
+            return NativeSearchResult(songs: songs, errors: !matches.isEmpty && songs.isEmpty ? ["目录歌曲未匹配本机音频。"] : [])
+        }
         if usesNativeTransport, sources == ["apple"], provider.permits("apple"), type == "song", MusicAccounts.shared.summary("apple").connection == .connected,
            !query.hasPrefix("http://"), !query.hasPrefix("https://"), !query.hasPrefix("spotify:") {
             let value = try await MusicAccounts.shared.catalogSongs(query: query, offset: 0)
@@ -619,7 +640,7 @@ final class NativeClient: ObservableObject {
     private func cachedSearch(query: String, type: String, source: String, refresh: Bool) async throws -> NativeSearchResult {
         let key = type + "\n" + source + "\n" + query
         // Local library mutations and private Spotify data must always be read live.
-        let cacheable = !["local", "spotify", "apple"].contains(source)
+        let cacheable = !source.hasPrefix("plugin.") && !["local", "spotify", "apple"].contains(source)
         if cacheable, !refresh, let entry = searchCache[key], Date().timeIntervalSince(entry.saved) < 120 {
             var value = entry.value; value.cachedSources = 1; return value
         }
@@ -844,14 +865,14 @@ final class NativeClient: ObservableObject {
         let values: [String: String]
         if usesNativeTransport { values = try await GoBridge.accountSessions() }
         else { values = try await request("cookies.get").decoded([String: String].self) }
-        if values != cookies { invalidateDiscovery() }
+        if values != cookies { resetService() }
         cookies = values
         if usesNativeTransport { MusicAccounts.shared.updateLegacyCredentials(values) }
     }
     func saveCookies(_ values: [String: String]) async throws {
         if usesNativeTransport {
             let saved = try await GoBridge.accountSessions(changes: values)
-            if saved != cookies { invalidateDiscovery() }
+            if saved != cookies { resetService() }
             cookies = saved
             MusicAccounts.shared.updateLegacyCredentials(saved)
             return
@@ -874,7 +895,7 @@ final class NativeClient: ObservableObject {
         let options = try value["candidates"].arrayValue.map { value in
             NativeSwitchOption(song: try value["song"].decoded(NativeSongPayload.self).song, score: value["score"].numberValue, durationDifference: Int(value["duration_difference"].numberValue))
         }
-        return (options, value["errors"].arrayValue.map(\.stringValue))
+        return (options.filter { provider.permits($0.song.source) }, value["errors"].arrayValue.map(\.stringValue))
     }
     func validateSource(_ candidate: Song, original: Song) async throws -> Song {
         let value = try await request("switch_source.validate", params: ["song": try .encoded(candidate), "original": try .encoded(original)])

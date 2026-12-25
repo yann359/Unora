@@ -44,6 +44,7 @@ struct AccountDetailScreen: View {
                 Text(summary.detail).font(.subheadline).foregroundStyle(.secondary)
                 if client.isOfflinePreview { Text("界面回归样例不会发起真实系统授权。").font(.caption).foregroundStyle(.secondary) }
             }
+            if client.mode == .enhanced { AccountProfiles(source: source) }
             if source.id == "apple" { appleControls }
             else if source.id == "spotify" { spotifyControls }
             else { legacyControls }
