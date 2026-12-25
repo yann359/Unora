@@ -402,9 +402,24 @@ final class NativeVisualTests: XCTestCase {
         capture("unora-word-lyrics-paused-seek")
         let progress = app.sliders["播放进度"]
         XCTAssertTrue(progress.exists)
-        let thumb = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
-        let destination = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.5))
-        thumb.press(forDuration: 0.08, thenDragTo: destination)
+        // The iOS 26 glass thumb is inset from the edges. A short fixed
+        // coordinate gesture can end in the previous verse under load.
+        func elapsed() -> Int {
+            let counter = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^0:[0-9]{2}$")).firstMatch
+            let display = counter.exists ? counter.label : (progress.value as? String ?? "")
+            let clock = display.prefix { $0.isNumber || $0 == ":" }.split(separator: ":")
+            return clock.count == 2 ? (Int(clock[0]) ?? 0) * 60 + (Int(clock[1]) ?? 0) : -1
+        }
+        XCTAssertEqual(Double(elapsed()), 15, accuracy: 1)
+        for _ in 0..<3 {
+            let seconds = elapsed()
+            if seconds >= 45 { break }
+            let x = 0.05 + 0.9 * Double(max(0, seconds)) / 60
+            let thumb = progress.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
+            let end = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
+            thumb.press(forDuration: 0.25, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertGreaterThanOrEqual(elapsed(), 45, "The slider did not reach the third verse")
         let third = app.buttons["lyric-line-2"]
         let scrubbed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in third.exists && third.isSelected }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [scrubbed], timeout: 5), .completed)

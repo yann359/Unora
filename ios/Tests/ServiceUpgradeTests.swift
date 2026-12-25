@@ -6,7 +6,7 @@ import XCTest
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let client = NativeClient(preferences: defaults) { _ in Data() }
+        let client = NativeClient(preferences: defaults, transport: { _ in Data() })
         XCTAssertEqual(client.mode, .classic)
         client.switchService(.enhanced)
         XCTAssertEqual(client.mode, .classic)
@@ -17,7 +17,7 @@ import XCTest
         client.switchService(.enhanced)
         client.enable("qq", false)
         XCTAssertFalse(client.searchSources.contains { $0.id == "qq" })
-        let restored = NativeClient(preferences: defaults) { _ in Data() }
+        let restored = NativeClient(preferences: defaults, transport: { _ in Data() })
         XCTAssertEqual(restored.mode, .enhanced)
         XCTAssertFalse(restored.provider.permits("qq"))
         client.switchService(.classic)
@@ -51,7 +51,7 @@ import XCTest
         try manager.install(p)
         XCTAssertTrue(manager.enabled.isEmpty)
         try manager.toggle(p.manifest.id)
-        let client = NativeClient { input in
+        let client = NativeClient(transport: { input in
             let request = try JSONDecoder().decode(JSONValue.self, from: input)
             let key = request["action"].stringValue
             let body: String
@@ -62,7 +62,7 @@ import XCTest
             default: body = "{}"
             }
             return Data("{\"data\":\(body)}".utf8)
-        }
+        })
         try await client.loadBootstrap()
         client.plugins = manager
         client.switchService(.enhanced)

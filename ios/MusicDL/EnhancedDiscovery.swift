@@ -93,6 +93,8 @@ struct Recommendations: View {
         let songs = client.discoverySongs.filter { $0.source == source }
         let lists = client.discoveryPlaylists.filter { $0.source == source }
         let name = client.sources.first { $0.id == source }?.name ?? "本地音乐"
+        var seen = Set<String>()
+        let artists = songs.map(\.artist).filter { !$0.isEmpty && seen.insert($0).inserted }
         let color = index % 3
         let w = min(320, width)
         return NavigationLink {
@@ -110,7 +112,7 @@ struct Recommendations: View {
                     Label(name, systemImage: "music.note.list").font(.headline)
                     Spacer()
                     Text(songs.isEmpty ? "平台精选" : "推荐单曲").font(.caption)
-                    Text(songs.isEmpty ? lists.prefix(4).map(\.name).joined(separator: "、") : songs.prefix(8).map(\.artist).joined(separator: "、"))
+                    Text(songs.isEmpty ? lists.prefix(4).map(\.name).joined(separator: "、") : artists.prefix(8).joined(separator: "、"))
                         .lineLimit(2).font(.subheadline.weight(.medium))
                 }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             }.frame(width: w, height: w * 4/3).foregroundStyle(.white)
@@ -232,7 +234,7 @@ private struct ChartPreview: View {
                     CoverArt(url: item.cover,title: item.name,radius: 8).frame(width: 46,height: 46)
                     VStack(alignment: .leading) {
                         Text(item.name).font(.headline).lineLimit(1)
-                        Text(client.sources.first { $0.id == item.source }?.name ?? item.source).foregroundStyle(.secondary)
+                        Text(item.source == "local" ? "本地音乐" : (client.sources.first { $0.id == item.source }?.name ?? item.source)).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Image(systemName: "chevron.right").foregroundStyle(.tint)

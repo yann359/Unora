@@ -114,6 +114,8 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         observations.append(player.observe(\.rate, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.publish() }
         })
+        // The controls publish whole seconds. The active lyric renderer
+        // samples AVPlayer directly at display time.
         ticker = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600), queue: .main) { [weak self] _ in
             Task { @MainActor in self?.publish() }
         }
@@ -327,7 +329,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     func seek(_ seconds: Double) {
         guard seconds.isFinite, let item = player.currentItem else { return }
         pendingSeek = (item, max(0, seconds))
-        objectWillChange.send()
+        position = max(0, seconds)
         applyPendingSeek(for: item)
     }
 
@@ -789,7 +791,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         if currentSong?.key != artworkKey { loadArtwork() }
         let elapsed = player.currentTime().seconds
         let duration = player.currentItem?.duration.seconds ?? 0
-        let position = elapsed.isFinite ? max(0, elapsed) : savedPosition
+        let position = pendingSeek?.seconds ?? (elapsed.isFinite ? max(0, elapsed) : savedPosition)
         let length = duration.isFinite ? max(0, duration) : 0
         let playing = player.timeControlStatus == .playing
         if self.position != position { self.position = position }
