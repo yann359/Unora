@@ -51,6 +51,23 @@ import XCTest
         try manager.install(p)
         XCTAssertTrue(manager.enabled.isEmpty)
         try manager.toggle(p.manifest.id)
+        let client = NativeClient { input in
+            let request = try JSONDecoder().decode(JSONValue.self, from: input)
+            let key = request["action"].stringValue
+            let body: String
+            switch key {
+            case "sources": body = #"{"sources":[{"id":"qq","search":true}]}"#
+            case "collections.list": body = "[]"
+            case "local.list": body = #"{"tracks":[{"name":"测试雨声","artist":"Unora","album":"测试","source":"local","id":"verified","duration":8},{"name":"测试雨声","artist":"Unora","album":"测试","source":"local","id":"other","duration":180}]}"#
+            default: body = "{}"
+            }
+            return Data("{\"data\":\(body)}".utf8)
+        }
+        try await client.loadBootstrap()
+        client.plugins = manager
+        client.switchService(.enhanced)
+        let found = try await client.search(query: "rain", sources: [p.sourceID])
+        XCTAssertEqual(found.songs.map(\.id), ["verified"])
         let ids = try await p.invoke("search", "rain")
         XCTAssertEqual(try JSONDecoder().decode([String].self, from: ids), ["test"])
         let lyric = try await p.invoke("lyrics", "test")

@@ -25,9 +25,11 @@ struct OfflinePlugin {
     struct Track: Codable {
         let id, title, artist, album, alias, lyrics: String
         let durationMs: Int
+        func sameMetadata(_ song: Song) -> Bool {
+            title == song.name && artist == song.artist && !album.isEmpty && album == song.album
+        }
         func matches(_ song: Song) -> Bool {
-            title == song.name && artist == song.artist && album == song.album &&
-                durationMs > 0 && song.duration > 0 && abs(Double(durationMs) / 1000 - Double(song.duration)) <= 1
+            sameMetadata(song) && durationMs > 0 && song.duration > 0 && abs(Double(durationMs) / 1000 - Double(song.duration)) <= 1
         }
     }
     let manifest: PluginManifest
@@ -78,7 +80,7 @@ struct OfflinePlugin {
         let json = String(script.dropFirst(prefix.count).dropLast(suffix.count))
         let records = try decoder.decode([Track].self, from: Data(json.utf8))
         guard (1...100).contains(records.count), Set(records.map(\.id)).count == records.count,
-              records.allSatisfy({ !$0.title.isEmpty && !$0.artist.isEmpty && PluginManifest.isValidID($0.id) && (1...86400000).contains($0.durationMs) }) else {
+              records.allSatisfy({ !$0.title.isEmpty && !$0.artist.isEmpty && !$0.album.isEmpty && PluginManifest.isValidID($0.id) && (1...86400000).contains($0.durationMs) }) else {
             throw NativeError.message("曲目数据无效。")
         }
         if let signature = files.removeValue(forKey: PluginArchive.signatureFile) {

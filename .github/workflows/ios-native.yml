@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ github.ref == 'refs/heads/feature/coda-accounts-and-lyrics' && 'macos-15' || 'macos-26' }}
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
@@ -23,6 +23,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.1'
+      - name: Select beta SDK
+        if: github.ref == 'refs/heads/feature/coda-accounts-and-lyrics'
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
       - name: Show environment
         run: |
           xcodebuild -version

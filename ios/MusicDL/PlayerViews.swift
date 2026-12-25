@@ -306,7 +306,9 @@ struct FullPlayer: View {
     }
 
     private func loadLyrics() async {
-        guard let song = lyricTrack else { return }
+        guard let track = lyricTrack else { return }
+        let song = (try? await client.measuredRecording(track)) ?? track
+        guard !Task.isCancelled, track.key == lyricTrack?.key else { return }
         if lyricRevision == client.serviceRevision, lyricSongKey == song.key, !lyrics.lines.isEmpty { return }
         let revision = client.serviceRevision
         lyricRevision = revision

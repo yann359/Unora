@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import Network
+import AVFoundation
 
 /// Lossless JSON storage keeps every original setting available to native forms.
 enum JSONValue: Codable, Equatable {
@@ -313,19 +314,39 @@ final class NativeClient: ObservableObject {
         serviceRevision += 1
     }
 
+    // iOS does not run the desktop ffprobe process. Only inspect an existing
+    // library item when an enabled catalog already matches all its text fields.
+    func measuredRecording(_ song: Song, localURL: URL? = nil) async throws -> Song {
+        guard song.duration <= 0, ["local", "local-file"].contains(song.source),
+              activePlugins.contains(where: { $0.records.contains(where: { $0.sameMetadata(song) }) }) else { return song }
+        let url: URL
+        if let localURL { url = localURL }
+        else { url = try await GoBridge.resolve(song, fallback: false).url }
+        guard url.isFileURL else { return song }
+        let time = try await AVURLAsset(url: url).load(.duration)
+        guard time.seconds.isFinite, time.seconds > 0, time.seconds <= 86400 else { return song }
+        var measured = song
+        measured.duration = Int(time.seconds.rounded())
+        return measured
+    }
+
     func resolvePlayback(_ song: Song, fallback: Bool) async throws -> AssetDescriptor {
         let revision = serviceRevision
+        var result = try await provider.resolve(song, fallback: fallback)
+        try Task.checkCancellation()
+        guard revision == serviceRevision else { throw CancellationError() }
+        let song = (try? await measuredRecording(song, localURL: result.url)) ?? song
         if ["local", "local-file"].contains(song.source),
            let plugin = activePlugins.first(where: { $0.records.contains(where: { $0.matches(song) }) }),
            let record = plugin.records.first(where: { $0.matches(song) }) {
             // A plugin may confirm a local identity only. Never trust a plugin URL or file path.
             do {
                 let id = try JSONDecoder().decode(String.self, from: await plugin.invoke("playback", record.id))
-                if id != "unora-local://track/" + record.id { plugins.diagnosis = "插件曲目标识不符，已恢复本地播放。" }
+                if id == "unora-local://track/" + record.id && result.url.isFileURL { result.song = song }
+                else { plugins.diagnosis = "插件曲目标识不符，已恢复本地播放。" }
             } catch { plugins.diagnosis = "插件响应异常，已恢复本地播放。" }
             try Task.checkCancellation()
         }
-        let result = try await provider.resolve(song, fallback: fallback)
         guard revision == serviceRevision else { throw CancellationError() }
         return result
     }
@@ -613,7 +634,14 @@ final class NativeClient: ObservableObject {
             try await loadLocalMusic()
             guard revision == serviceRevision else { throw CancellationError() }
             let matches = plugin.records.filter { ids.contains($0.id) }
-            let songs = localSongs.filter { song in matches.contains { $0.matches(song) } }
+            var songs = [Song]()
+            for row in localSongs.lazy.filter({ song in matches.contains { $0.sameMetadata(song) } }).prefix(100) {
+                try Task.checkCancellation()
+                guard revision == serviceRevision else { throw CancellationError() }
+                if let measured = try? await measuredRecording(row), matches.contains(where: { $0.matches(measured) }) { songs.append(measured) }
+            }
+            try Task.checkCancellation()
+            guard revision == serviceRevision else { throw CancellationError() }
             return NativeSearchResult(songs: songs, errors: !matches.isEmpty && songs.isEmpty ? ["目录歌曲未匹配本机音频。"] : [])
         }
         if usesNativeTransport, sources == ["apple"], provider.permits("apple"), type == "song", MusicAccounts.shared.summary("apple").connection == .connected,
