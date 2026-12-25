@@ -662,7 +662,9 @@ func nativeLyric(params map[string]json.RawMessage) (interface{}, error) {
 			}
 		}
 	} else {
-		lyrics, err = resilientNativeLyrics(song, filepath.Join("data", "cache", "native-lyrics"))
+		var direct bool
+		_ = json.Unmarshal(params["direct"], &direct)
+		lyrics, err = nativeLyricsWithPolicy(song, filepath.Join("data", "cache", "native-lyrics"), direct)
 		if err != nil {
 			return nil, err
 		}

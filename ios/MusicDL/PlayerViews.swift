@@ -68,6 +68,10 @@ struct FullPlayer: View {
     @State private var lyricMatchesTrack = false
     @State private var lyricError: String?
     @State private var lyricLoading = false
+    @State private var choices: [LyricChoice] = []
+    @State private var selectedLyrics = ""
+    @State private var ticks = 0
+    @State private var lyricVersion = ""
     @State private var lyricRevision = -1
     @State private var lyricAttempt = 0
     @State private var rate: Double = 1
@@ -160,7 +164,15 @@ struct FullPlayer: View {
         if let song, lyricSongKey == lyricTrack?.key {
             LyricsPane(timeline: lyrics, songKey: song.key, previewPosition: seeking ? draftPosition : nil,
                        sameTrack: lyricMatchesTrack, loading: lyricLoading,
-                       error: lyricError, retry: { lyricAttempt += 1 })
+                       error: lyricError, retry: { lyricAttempt += 1 }, choices: choices, selected: selectedLyrics,
+                       choose: { id in
+                           selectedLyrics = id
+                           UserDefaults.standard.set(id, forKey: "lyric.choice." + lyricVersion)
+                           applyLyrics()
+                       }, ticks: Binding(get: { ticks }, set: { value in
+                           ticks = value
+                           UserDefaults.standard.set(value, forKey: "lyric.offset." + lyricVersion + "." + activeLyricID)
+                       }))
                 .id(song.key)
         } else if song != nil {
             ProgressView("正在读取歌词…")
@@ -280,31 +292,60 @@ struct FullPlayer: View {
             .modifier(PlayerToolbarMaterial())
             .sensoryFeedback(.selection, trigger: page)
     }
+    private var activeLyricID: String {
+        choices.first(where: { $0.id == selectedLyrics })?.id ?? choices.first?.id ?? ""
+    }
+
+    private func applyLyrics() {
+        guard let best = choices.first(where: { $0.id == activeLyricID }) else { return }
+        lyrics = best.timeline
+        lyricMatchesTrack = best.exact
+        ticks = min(300, max(-300, UserDefaults.standard.integer(forKey: "lyric.offset." + lyricVersion + "." + best.id)))
+        lyricError = nil
+        lyricLoading = false
+    }
+
     private func loadLyrics() async {
         guard let song = lyricTrack else { return }
         if lyricRevision == client.serviceRevision, lyricSongKey == song.key, !lyrics.lines.isEmpty { return }
-        lyricRevision = client.serviceRevision
+        let revision = client.serviceRevision
+        lyricRevision = revision
         lyrics = LyricTimeline(); lyricError = nil; lyricSongKey = song.key
-        lyricLoading = true
-        defer { if !Task.isCancelled { lyricLoading = false } }
-        do {
-            let response = try await client.lyrics(for: song)
-            let title = song.name
-            let parsed = await Task.detached(priority: .userInitiated) {
-                LyricTimeline(LyricLine.parse(response.text, songTitle: title))
-            }.value
-            if !Task.isCancelled && lyricTrack?.key == song.key {
-                lyrics = parsed
-                lyricMatchesTrack = response.sameTrack
-                if !response.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && lyrics.lines.isEmpty {
-                    lyricError = "歌词内容暂时无法读取，请重试。"
-                }
-            }
-        } catch let error as LyricLoadError {
-            if !Task.isCancelled { lyricError = error.localizedDescription }
-        } catch {
-            if !Task.isCancelled { lyricError = "请检查网络后重试，音乐播放不受影响。" }
+        lyricVersion = LyricChoice.version(song)
+        selectedLyrics = UserDefaults.standard.string(forKey: "lyric.choice." + lyricVersion) ?? ""
+        choices = []; ticks = 0; lyricLoading = true
+        defer { if !Task.isCancelled && revision == client.serviceRevision { lyricLoading = false } }
+        var issue: String?
+        var seen: Set<String> = [song.key]
+        let alternatives = song.alternatives.filter {
+            client.provider.permits($0.source) && LyricChoice.matches(song, $0) && seen.insert($0.key).inserted
         }
+        for item in [song] + Array(alternatives.prefix(2)) {
+            guard !Task.isCancelled, revision == client.serviceRevision else { return }
+            do {
+                guard let option = try await client.lyricChoice(item, original: item.key == song.key) else { continue }
+                guard !Task.isCancelled, lyricTrack?.key == song.key, revision == client.serviceRevision else { return }
+                if !choices.contains(where: { $0.id == option.id }) { choices.append(option) }
+                choices.sort { $0.score > $1.score }
+                applyLyrics()
+            } catch let error as LyricLoadError { issue = error.localizedDescription }
+            catch { issue = "请检查网络或平台状态，音乐播放不受影响。" }
+        }
+        for plugin in client.activePlugins {
+            guard !Task.isCancelled, revision == client.serviceRevision else { return }
+            guard let record = plugin.records.first(where: { $0.matches(song) && !$0.lyrics.isEmpty }),
+                  let raw = try? await plugin.invoke("lyrics", record.id),
+                  let text = try? JSONDecoder().decode(String.self, from: raw) else { continue }
+            let parsed = await Task.detached { LyricTimeline(LyricLine.parse(text, songTitle: song.name)) }.value
+            guard !Task.isCancelled, revision == client.serviceRevision, lyricTrack?.key == song.key else { return }
+            if !parsed.lines.isEmpty {
+                choices.append(LyricChoice(id: plugin.sourceID + "." + plugin.hash, name: plugin.manifest.name.localized, timeline: parsed, exact: true, original: false))
+                choices.sort { $0.score > $1.score }
+                applyLyrics()
+            }
+        }
+        guard !Task.isCancelled, revision == client.serviceRevision else { return }
+        if choices.isEmpty { lyricError = issue }
     }
     static func time(_ seconds: Double) -> String {
         let value = seconds.isFinite ? max(0, Int(seconds)) : 0

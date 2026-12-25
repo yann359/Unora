@@ -27,6 +27,7 @@ struct ProfileScreen: View {
             }
             Section("偏好设置") {
                 ServicePicker()
+                NavigationLink { Form { LyricSettings() }.navigationTitle("歌词显示") } label: { Label("歌词显示", systemImage: "text.quote") }
                 NavigationLink { AppearanceScreen() } label: { Label("外观", systemImage: "circle.lefthalf.filled") }.accessibilityIdentifier("appearance-settings")
                 NavigationLink { SettingsScreen(group: "playback", title: "播放与搜索") } label: { Label("播放与搜索", systemImage: "slider.horizontal.3") }
                 NavigationLink { SettingsScreen(group: "download", title: "下载与音质") } label: { Label("下载与音质", systemImage: "waveform.badge.magnifyingglass") }

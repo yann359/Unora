@@ -206,9 +206,16 @@ func fallbackNativeLyrics(ctx context.Context, song *model.Song) string {
 }
 
 func resilientNativeLyrics(song *model.Song, dir string) (nativeLyricDocument, error) {
+	return nativeLyricsWithPolicy(song, dir, false)
+}
+
+func nativeLyricsWithPolicy(song *model.Song, dir string, direct bool) (nativeLyricDocument, error) {
 	start := time.Now()
 	key := nativeLyricIdentity(song)
 	cached := readNativeLyricCache(dir, key)
+	if direct && (cached.SameTrack == nil || !*cached.SameTrack) {
+		cached = nativeCachedLyric{}
+	}
 	if cached.Text != "" && cached.SameTrack != nil {
 		nativeTiming("lyric cache=hit", start, nil)
 		return nativeLyricDocument{cached.Text, *cached.SameTrack}, nil
@@ -218,7 +225,7 @@ func resilientNativeLyrics(song *model.Song, dir string) (nativeLyricDocument, e
 	defer cancel()
 	text, err := retryNativeLyrics(ctx, song)
 	sameTrack := true
-	if err != nil || strings.TrimSpace(text) == "" {
+	if !direct && (err != nil || strings.TrimSpace(text) == "") {
 		if fallback := fallbackNativeLyrics(ctx, song); fallback != "" {
 			text = fallback
 			sameTrack = false

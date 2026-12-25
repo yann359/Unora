@@ -906,7 +906,7 @@ final class NativeClient: ObservableObject {
         let value = try await request("switch_source", params: ["song": try .encoded(song), "target": .string(target)])
         return try value.decoded(NativeSongPayload.self).song
     }
-    func lyrics(for song: Song) async throws -> (text: String, sameTrack: Bool) {
+    func lyrics(for song: Song, direct: Bool = false) async throws -> (text: String, sameTrack: Bool) {
         if isOfflinePreview {
             if ProcessInfo.processInfo.arguments.contains("--ui-word-lyrics") {
                 if song.id == "preview-city" {
@@ -920,13 +920,13 @@ final class NativeClient: ObservableObject {
             return ("[00:00.00]界面演示歌词 · Unora\n[00:08.00]让忙碌慢一点\n[00:16.00]让声音陪着你\n[00:24.00]把此刻留给自己", true)
         }
         do {
-            let value = try await request("lyric", params: ["song": try .encoded(song)])
+            let value = try await request("lyric", params: ["song": try .encoded(song), "direct": .bool(direct)])
             return (value["text"].stringValue, value["same_track"] == .bool(true))
         }
         catch is CancellationError { throw CancellationError() }
         catch {
             #if DEBUG
-            print("[native-lyrics] source=\(song.source) error=\(error)")
+            print("[native-lyrics] source=\(song.source) unavailable")
             #endif
             let safe = ["网络暂时中断，请重试。", "歌词服务暂时繁忙，请稍后重试。", "歌词内容暂时无法读取，请重试。", "此来源的歌词暂时无法访问，请检查账号授权。"]
             throw LyricLoadError.unavailable(safe.first { error.localizedDescription.contains($0) } ?? "歌词来源暂时不可用，请稍后重试。")

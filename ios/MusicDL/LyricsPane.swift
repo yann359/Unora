@@ -8,11 +8,16 @@ struct LyricsPane: View {
     let loading: Bool
     let error: String?
     let retry: () -> Void
+    let choices: [LyricChoice]
+    let selected: String
+    let choose: (String) -> Void
+    @Binding var ticks: Int
+    @State private var options = false
 
     @EnvironmentObject private var audio: AudioEngine
     @Environment(\.scenePhase) private var scenePhase
 
-    private var position: Double { previewPosition ?? audio.lyricPosition(for: songKey) }
+    private var position: Double { (previewPosition ?? audio.lyricPosition(for: songKey)) + Double(ticks) / 10 }
     private var running: Bool { scenePhase == .active && audio.isPlaying && previewPosition == nil && !audio.isPlayingPreview }
     @AppStorage("lyrics.word") private var words = true
     private var exact: Bool { words && sameTrack && timeline.hasWordTimings && audio.canUseExactLyricTiming }
@@ -29,7 +34,8 @@ struct LyricsPane: View {
             NativeEmptyState(symbol: "quote.bubble", title: "暂无歌词", detail: "这首歌暂时没有可用歌词。")
         } else {
             LyricScroll(timeline: timeline, song: audio.currentSong, exact: exact, synchronizes: !audio.isPlayingPreview, running: running,
-                        position: { position }, seek: { audio.seek($0) })
+                        position: { position }, seek: { audio.seek(max(0, $0 - Double(ticks) / 10)) }, configure: { options = true })
+                .sheet(isPresented: $options) { LyricOptions(choices: choices, selected: selected, choose: choose, ticks: $ticks) }
         }
     }
 }
@@ -42,6 +48,7 @@ private struct LyricScroll: View {
     let running: Bool
     let position: () -> Double
     let seek: (Double) -> Void
+    let configure: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var rowSpacing = 18.0
     @State private var cue: LyricTimeline.Cue?
@@ -66,6 +73,8 @@ private struct LyricScroll: View {
                     Text(mode).font(.caption).foregroundStyle(.secondary)
                         .accessibilityIdentifier("lyric-timing-mode")
                     Spacer(minLength: 4)
+                    Button(action: configure) { Image(systemName: "slider.horizontal.3").frame(minWidth: 44, minHeight: 44) }
+                        .accessibilityLabel("歌词选项")
                     if !timeline.details.isEmpty {
                         Button { showingDetails = true } label: {
                             Image(systemName: "info.circle").frame(minWidth: 44, minHeight: 44)
