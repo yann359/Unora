@@ -332,7 +332,13 @@ final class NativeClient: ObservableObject {
 
     func resolvePlayback(_ song: Song, fallback: Bool) async throws -> AssetDescriptor {
         let revision = serviceRevision
-        var result = try await provider.resolve(song, fallback: fallback)
+        var request = song
+        let service = provider
+        if mode == .enhanced {
+            request.allowedSources = sources.map(\.id).filter { service.permits($0) }
+        }
+        var result = try await service.resolve(request, fallback: fallback)
+        guard service.permits(result.source) else { throw PlaybackFault(.unavailable) }
         try Task.checkCancellation()
         guard revision == serviceRevision else { throw CancellationError() }
         let song = (try? await measuredRecording(song, localURL: result.url)) ?? song

@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,6 +65,23 @@ type nativeAsset struct {
 	Song      nativeClientSong  `json:"song"`
 }
 
+// nil means classic mode. An explicitly empty allow-list must fail closed.
+// The failed keys belong only to one playback, never to the saved song.
+type playbackPolicy struct {
+	Allowed []string `json:"allowed_sources"`
+	Failed  []string `json:"failed_recordings"`
+}
+
+func (p playbackPolicy) permits(source string) bool {
+	return p.Allowed == nil || slices.Contains(p.Allowed, source)
+}
+
+func (p playbackPolicy) eligible(s model.Song) bool {
+	return p.permits(s.Source) && core.IsMusicPlatform(s.Source) && s.ID != "" &&
+		!slices.Contains(p.Failed, s.Source+":"+s.ID) &&
+		s.Extra["is_playable"] != "false" && (!s.IsVIP || core.CM.Get(s.Source) != "")
+}
+
 // NativePlaybackAssetContext resolves permitted playback media. Legacy I/O
 // may outlive cancellation but remains inside its provider's call pool.
 func NativePlaybackAssetContext(ctx context.Context, raw string, fallback bool) (output string, err error) {
@@ -79,15 +98,22 @@ func NativePlaybackAssetContext(ctx context.Context, raw string, fallback bool) 
 	if !core.IsMusicPlatform(song.Source) && !isLocalMusicSource(song.Source) {
 		return "", errors.New("此来源已移除，歌曲记录仍保留；可在现有来源中重新搜索或播放本地文件")
 	}
+	var policy playbackPolicy
+	if err := json.Unmarshal([]byte(raw), &policy); err != nil {
+		return "", err
+	}
 	var asset nativeAsset
 	if fallback && !isLocalMusicSource(song.Source) {
 		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		asset, err = resolveSearchAlternatives(ctx, *song, raw)
+		asset, err = policy.searchRows(ctx, *song, raw)
 		if err != nil && ctx.Err() == nil {
-			asset, err = resolveNativeFallback(ctx, *song)
+			asset, err = policy.fallback(ctx, *song)
 		}
 	} else {
+		if !isLocalMusicSource(song.Source) && !policy.permits(song.Source) {
+			return "", errors.New("playback: source disabled")
+		}
 		ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 		defer cancel()
 		asset, err = resolveNativeAsset(ctx, *song)
@@ -155,4 +181,31 @@ func resolveNativeAsset(ctx context.Context, song model.Song) (nativeAsset, erro
 var nativePreparePlaybackSource = func(song *model.Song) (string, string, error) {
 	link, err := core.NativeStreamURL(song)
 	return link, "", err
+}
+
+// NativePlaybackError exposes a closed vocabulary to iOS. Provider errors may
+// contain signed URLs: do not forward their descriptions to player diagnostics.
+func NativePlaybackError(err error) string {
+	var network net.Error
+	msg := strings.ToLower(err.Error())
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &network) && network.Timeout()):
+		return "timeout"
+	case strings.Contains(msg, "http 401"), strings.Contains(msg, "登录"), strings.Contains(msg, "授权过期"):
+		return "authorization"
+	case strings.Contains(msg, "http 403"), strings.Contains(msg, "unavailable in this catalog"), strings.Contains(msg, "权限"), strings.Contains(msg, "会员"), strings.Contains(msg, "官方播放器"):
+		return "permission"
+	case strings.Contains(msg, "no authorized matching recording"):
+		return "noMatch"
+	case strings.Contains(msg, "试听"):
+		return "unavailable"
+	case strings.Contains(msg, "source disabled"):
+		return "unavailable"
+	case errors.As(err, &network), strings.Contains(msg, "http 5"), strings.Contains(msg, "http 429"):
+		return "service"
+	default:
+		return "resolution"
+	}
 }

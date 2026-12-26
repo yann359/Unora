@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -95,5 +96,13 @@ func TestRecoveryFiltersEveryRoute(t *testing.T) {
 				t.Errorf("%d disabled or failed requests", n)
 			}
 		})
+	}
+}
+
+func TestPlaybackFailureSanitizesProviderErrors(t *testing.T) {
+	for input, want := range map[string]string{"Spotify API HTTP 401": "authorization", "playback: unavailable in this catalog": "permission", "HTTP 503": "service", "playback: no authorized matching recording": "noMatch", "https://invalid.example/test?foo=bar": "resolution"} {
+		if got := NativePlaybackError(errors.New(input)); got != want {
+			t.Fatalf("unexpected category: %s", got)
+		}
 	}
 }

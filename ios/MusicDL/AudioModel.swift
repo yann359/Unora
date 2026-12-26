@@ -16,6 +16,9 @@ struct Song: Codable, Equatable {
     var bitrate: Int? = nil
     // Search mappings are session-only. Library, favorites and queue snapshots keep their original schema.
     var alternatives: [Song] = []
+    // Request-only fields. Never serialized with a library or queue snapshot.
+    var failedRecordings: Set<String> = []
+    var allowedSources: [String]? = nil
     private enum CodingKeys: String, CodingKey {
         case id, source, name, artist, album, cover, duration, extra, link, bitrate
         case albumID = "album_id", isVIP = "is_vip"
@@ -160,19 +163,23 @@ enum GoBridge {
     static func resolve(_ song: Song, fallback: Bool) async throws -> AssetDescriptor {
         if !fallback && song.source == "spotify" { try await MusicAccounts.shared.prepareSpotifySession() }
         var data = try JSONEncoder().encode(song)
-        if fallback && !song.alternatives.isEmpty {
+        if song.allowedSources != nil || fallback {
             var object = try JSONDecoder().decode([String: JSONValue].self, from: data)
-            object["alternatives"] = try .encoded(Array(song.alternatives.prefix(12)))
+            if let allowed = song.allowedSources { object["allowed_sources"] = try .encoded(allowed) }
+            if fallback {
+                object["failed_recordings"] = try .encoded(song.failedRecordings.sorted())
+                object["alternatives"] = try .encoded(Array(song.alternatives.prefix(12)))
+            }
             data = try JSONEncoder().encode(object)
         }
         let encoded = String(decoding: data, as: UTF8.self)
         do { return try await resolveRequest(encoded, fallback: fallback) }
         catch {
-            guard !fallback, song.source == "spotify", error.localizedDescription.contains("Spotify API HTTP 401") else { throw error }
+            guard !fallback, song.source == "spotify", (error as? PlaybackFault)?.kind == .authorization else { throw error }
             try await MusicAccounts.shared.prepareSpotifySession(force: true)
             do { return try await resolveRequest(encoded, fallback: fallback) }
             catch {
-                if error.localizedDescription.contains("Spotify API HTTP 401") {
+                if (error as? PlaybackFault)?.kind == .authorization {
                     await MusicAccounts.shared.expireSpotify()
                     throw MusicAccountError.expired
                 }
@@ -195,6 +202,11 @@ enum GoBridge {
                 }
             }
             try Task.checkCancellation()
+            struct Failure: Decodable { let playback_error: String }
+            if let issue = try? JSONDecoder().decode(Failure.self, from: data) {
+                if issue.playback_error == "cancelled" { throw CancellationError() }
+                throw PlaybackFault(PlaybackFault.Kind(rawValue: issue.playback_error) ?? .resolution)
+            }
             return try JSONDecoder().decode(AssetDescriptor.self, from: data)
         } onCancel: {
             id.withCString { MusicDLCancelResolve(UnsafeMutablePointer(mutating: $0)) }
@@ -234,6 +246,7 @@ actor AudioFiles {
         let song: Song?
         let userAgent: String?
         let referer: String?
+        var id: String = ""
     }
 
     private let resolver: (Song, Bool) async throws -> AssetDescriptor
@@ -266,6 +279,6 @@ actor AudioFiles {
             url.user == nil && url.password == nil
         guard isLocal || isRemote else { throw NativeError.message("音源暂未返回可用地址") }
         return Prepared(url: url, source: descriptor.source, song: descriptor.song,
-                        userAgent: descriptor.headers["User-Agent"], referer: descriptor.headers["Referer"])
+                        userAgent: descriptor.headers["User-Agent"], referer: descriptor.headers["Referer"], id: descriptor.id)
     }
 }

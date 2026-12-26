@@ -68,10 +68,18 @@ func MusicDLStart(root *C.char) *C.char {
 	return response(string(data), err)
 }
 
+func playbackResponse(value string, err error) *C.char {
+	if err == nil {
+		return C.CString(value)
+	}
+	data, _ := json.Marshal(map[string]string{"playback_error": web.NativePlaybackError(err)})
+	return C.CString(string(data))
+}
+
 //export MusicDLResolve
 func MusicDLResolve(song *C.char, fallback C.int) *C.char {
 	value, err := web.NativePlaybackAsset(C.GoString(song), fallback != 0)
-	return response(value, err)
+	return playbackResponse(value, err)
 }
 
 //export MusicDLBeginResolve
@@ -95,7 +103,7 @@ func MusicDLResolveRequest(id *C.char, song *C.char, fallback C.int) *C.char {
 	}
 	defer MusicDLCancelResolve(id)
 	result, err := web.NativePlaybackAssetContext(value.(resolveRequest).ctx, C.GoString(song), fallback != 0)
-	return response(result, err)
+	return playbackResponse(result, err)
 }
 
 //export MusicDLSearchRequest

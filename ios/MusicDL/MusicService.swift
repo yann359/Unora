@@ -33,13 +33,9 @@ struct EnhancedProvider: MusicServiceProvider {
         }
     }
     func resolve(_ song: Song, fallback: Bool) async throws -> AssetDescriptor {
-        guard permits(song.source) else { throw NativeError.message("此平台已停用，请在插件管理中启用。") }
+        guard fallback || permits(song.source) else { throw PlaybackFault(.unavailable) }
         var candidate = song
         candidate.alternatives.removeAll { !permits($0.source) }
-        if fallback && !disabled.isEmpty {
-            // Do not ask the legacy automatic matcher to probe disabled providers.
-            throw NativeError.message("已限制自动换源，请选用已启用的平台。")
-        }
         return try await GoBridge.resolve(candidate, fallback: fallback)
     }
 }

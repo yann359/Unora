@@ -16,6 +16,7 @@
 ### 阶段进展（新记录在前）
 
 <!-- P0 progress -->
+- 候选过滤已实现。基于 3133c30 的修复引入请求级允许列表和失败 ID，Go 六项故障分例、录音身份、换源和取消测试已通过。Swift 联调待 CI。
 - 回归起点。Go 受控 HTTP 测试 TestRecoveryFiltersEveryRoute 修复前六个分例均失败，涵盖已禁用映射、搜索及候选过滤。已先写 Swift 字节游标与 AVPlayer 通知回归，Windows 无 Xcode，待 Actions 执行。
 
 ## 2026-12-26 · 跨账号交接规范

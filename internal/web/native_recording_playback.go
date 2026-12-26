@@ -31,18 +31,23 @@ var playbackMappings = struct {
 }{values: make(map[string]playbackMapping)}
 
 func resolveNativeFallback(ctx context.Context, original model.Song) (nativeAsset, error) {
+	return (playbackPolicy{}).fallback(ctx, original)
+}
+
+func (p playbackPolicy) fallback(ctx context.Context, original model.Song) (nativeAsset, error) {
 	key := original.Source + "\x00" + original.ID
 	identity := identifyRecording(original)
 	playbackMappings.Lock()
 	mapped := playbackMappings.values[key]
 	playbackMappings.Unlock()
-	if target := identifyRecording(mapped.song); time.Now().Before(mapped.expires) && identity.artist != "" && identity.artist == target.artist && scoreRecording(identity, target) > 0 {
+	if time.Now().Before(mapped.expires) && p.eligible(mapped.song) && sameSearchRecording(identity, identifyRecording(mapped.song)) {
 		attempt, stop := context.WithTimeout(ctx, 3*time.Second)
 		asset, err := resolveAndProbe(attempt, mapped.song)
 		stop()
 		if err == nil {
 			return asset, nil
 		}
+		p.Failed = append(p.Failed, mapped.song.Source+":"+mapped.song.ID)
 		if ctx.Err() != nil {
 			return nativeAsset{}, ctx.Err()
 		}
@@ -62,6 +67,13 @@ func resolveNativeFallback(ctx context.Context, original model.Song) (nativeAsse
 	if original.Source != "soda" && core.GetSearchFunc("soda") != nil {
 		sources = append(sources, "soda")
 	}
+	enabled := make([]string, 0, len(sources))
+	for _, source := range sources {
+		if p.permits(source) {
+			enabled = append(enabled, source)
+		}
+	}
+	sources = enabled
 	jobs := make(chan string, len(sources))
 	parts := make(chan []playbackCandidate, len(sources))
 	for _, source := range sources {
@@ -71,7 +83,7 @@ func resolveNativeFallback(ctx context.Context, original model.Song) (nativeAsse
 	for range min(4, len(sources)) {
 		go func() {
 			for source := range jobs {
-				parts <- searchRecordingCandidates(searchCtx, original, identity, source)
+				parts <- p.searchCandidates(searchCtx, original, identity, source)
 			}
 		}()
 	}
@@ -152,7 +164,7 @@ func resolveNativeFallback(ctx context.Context, original model.Song) (nativeAsse
 	return nativeAsset{}, errors.New("playback: no authorized matching recording")
 }
 
-func searchRecordingCandidates(ctx context.Context, original model.Song, identity recordingIdentity, source string) []playbackCandidate {
+func (p playbackPolicy) searchCandidates(ctx context.Context, original model.Song, identity recordingIdentity, source string) []playbackCandidate {
 	query := core.NormalizeSearchQuery(original.Name + " " + original.Artist)
 	title := core.NormalizeSearchQuery(original.Name)
 	var part []playbackCandidate
@@ -169,13 +181,13 @@ func searchRecordingCandidates(ctx context.Context, original model.Song, identit
 		})
 		seen := make(map[string]bool)
 		for _, song := range songs[:min(25, len(songs))] {
-			if song.ID == "" || seen[song.ID] || song.Extra["is_playable"] == "false" || (song.IsVIP && core.CM.Get(source) == "") {
+			song.Source = source
+			if seen[song.ID] || !p.eligible(song) {
 				continue
 			}
 			seen[song.ID] = true
-			song.Source = source
 			candidate := identifyRecording(song)
-			if candidate.artist == "" || candidate.artist != identity.artist {
+			if !sameSearchRecording(identity, candidate) {
 				continue
 			}
 			if score := scoreRecording(identity, candidate); score > 0 {
@@ -223,6 +235,10 @@ func resolveAndProbe(ctx context.Context, song model.Song) (nativeAsset, error) 
 // Search rows retain source identities in memory. Recheck identity and current
 // entitlement before spending the wider fallback search budget.
 func resolveSearchAlternatives(ctx context.Context, original model.Song, raw string) (nativeAsset, error) {
+	return (&playbackPolicy{}).searchRows(ctx, original, raw)
+}
+
+func (p *playbackPolicy) searchRows(ctx context.Context, original model.Song, raw string) (nativeAsset, error) {
 	var payload struct {
 		Alternatives []json.RawMessage `json:"alternatives"`
 	}
@@ -230,24 +246,25 @@ func resolveSearchAlternatives(ctx context.Context, original model.Song, raw str
 		return nativeAsset{}, err
 	}
 	identity := identifyRecording(original)
-	seen := map[string]bool{original.Source: true}
+	seen := map[string]bool{}
 	budget, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	for _, row := range payload.Alternatives[:min(12, len(payload.Alternatives))] {
 		song, err := decodeNativeSong(string(row))
-		if err != nil || seen[song.Source] || !core.IsMusicPlatform(song.Source) || isLocalMusicSource(song.Source) || song.Source == "apple" || song.Source == "spotify" {
+		if err != nil || song.Source == original.Source || seen[song.Source+":"+song.ID] || !p.eligible(*song) || isLocalMusicSource(song.Source) || song.Source == "apple" || song.Source == "spotify" {
 			continue
 		}
-		if song.IsVIP && core.CM.Get(song.Source) == "" || song.Extra["is_playable"] == "false" || !sameSearchRecording(identity, identifyRecording(*song)) {
+		if !sameSearchRecording(identity, identifyRecording(*song)) {
 			continue
 		}
-		seen[song.Source] = true
+		seen[song.Source+":"+song.ID] = true
 		attempt, stop := context.WithTimeout(budget, 2*time.Second)
 		asset, err := resolveAndProbe(attempt, *song)
 		stop()
 		if err == nil && ctx.Err() == nil {
 			return asset, nil
 		}
+		p.Failed = append(p.Failed, song.Source+":"+song.ID)
 		if budget.Err() != nil {
 			break
 		}
