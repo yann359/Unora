@@ -98,6 +98,61 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertFalse(engine.isPlaying); XCTAssertEqual(engine.player.rate, 0)
     }
 
+    func testFailedToEndRefreshThenSecondAlternativeAndIgnoreStaleFailure() async throws {
+        let url = try fixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let engine = AudioEngine(files: AudioFiles { song, fallback in
+            let source = fallback ? (song.failedRecordings.contains("qq:a") ? "kuwo" : "qq") : "netease"
+            return AssetDescriptor(url: url, headers: [:], temporary: "", source: source, id: "a")
+        })
+        defer { engine.shutdown() }
+        var track = songs(1)[0]; track.source = "netease"; track.id = "a"
+        engine.handle(PlaybackRequest(action: "queue", songs: [track], index: 0, loop: "none", order: "list"))
+        engine.play()
+        for expected in ["netease", "netease", "qq", "kuwo"] {
+            for _ in 0..<100 where engine.player.currentItem?.status != .readyToPlay {
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            XCTAssertEqual(engine.activeSource, expected)
+            let item = try XCTUnwrap(engine.player.currentItem)
+            if expected == "kuwo" { break }
+            for _ in 0..<2 {
+                NotificationCenter.default.post(name: .AVPlayerItemFailedToPlayToEndTime, object: item,
+                    userInfo: [AVPlayerItemFailedToPlayToEndTimeErrorKey: URLError(.networkConnectionLost)])
+            }
+            for _ in 0..<50 where engine.player.currentItem === item {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertFalse(engine.player.currentItem === item)
+        }
+        XCTAssertNil(engine.playerFacingError)
+        engine.pause()
+        NotificationCenter.default.post(name: .AVPlayerItemPlaybackStalled, object: engine.player.currentItem)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(engine.showsPauseControl)
+        XCTAssertEqual(engine.player.rate, 0)
+    }
+
+    func testBrokenPreloadIsRetriedOnlyAtBoundary() async throws {
+        let url = try fixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let engine = AudioEngine(files: AudioFiles { song, _ in
+            if song.id == "1" { throw URLError(.userAuthenticationRequired) }
+            return AssetDescriptor(url: url, headers: [:], temporary: "", source: song.source, id: song.id)
+        })
+        defer { engine.shutdown() }
+        engine.handle(PlaybackRequest(action: "queue", songs: songs(), index: 0, loop: "none", order: "list"))
+        engine.play()
+        for _ in 0..<100 where !engine.isPlaying { try await Task.sleep(for: .milliseconds(30)) }
+        XCTAssertTrue(engine.isPlaying)
+        XCTAssertNil(engine.playerFacingError)
+        for _ in 0..<120 where engine.playerFacingError == nil { try await Task.sleep(for: .milliseconds(40)) }
+        XCTAssertEqual(engine.index, 1)
+        XCTAssertNotNil(engine.playerFacingError)
+        XCTAssertFalse(engine.showsPauseControl)
+    }
+
     private func fixture() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
         let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!

@@ -1,5 +1,23 @@
 # Unora 开发交接
 
+## 2026-12-26 · P0 在线播放稳定性修复
+
+1. **版本与 Build**。从 1.4.0 Build 127 开始，目标 1.4.1 分支测试包，正式版仍为 1.3.0 Build 122。
+2. **Git 状态**。`fix/ios-playback-1.4.1` 从与远程一致的 `f07ad4d` 分出，`f208959` 保留之前未提交的交接文档。新分支暂未推送。
+3. **架构与核心功能**。SwiftUI → AudioEngine → AudioFiles / NativeClient → GoBridge → Go 录音匹配与平台解析 → AVQueuePlayer。需要 Referer 的音流由 MediaStream 代理字节请求。
+4. **本阶段目标**。可控复现截断、换源和恢复故障，保留播放意图、身份、权限和在线播放方式。
+5. **已完成修改**。建立独立分支，审计播放器、桥接、匹配、鉴权及传输。后续阶段见下方进展。
+6. **未完成任务**。起点待补回归、修复、模拟器构建与包体验证。
+7. **未解决问题**。用户暂无固定复现曲目，不能将所有失败归于同一原因。
+8. **测试与构建**。已查 [Build 127](https://github.com/yann359/Unora/actions/runs/51767913147) 成功，当前尚未重跑。未做公开平台抽样和真机授权。
+9. **工作目录与独立工作树**。`%USERPROFILE%/Documents/ChatGPT/apple music/Unora`，当前修复分支，独立工作树无。用 `git worktree list` 核实。
+10. **下一步与注意事项**。在仓库根目录检查 `git status -sb`，按最新阶段继续，不动正式标签、用户库与 Keychain。
+
+### 阶段进展（新记录在前）
+
+<!-- P0 progress -->
+- 回归起点。Go 受控 HTTP 测试 TestRecoveryFiltersEveryRoute 修复前六个分例均失败，涵盖已禁用映射、搜索及候选过滤。已先写 Swift 字节游标与 AVPlayer 通知回归，Windows 无 Xcode，待 Actions 执行。
+
 ## 2026-12-26 · 跨账号交接规范
 
 1. **版本与 Build**。开发版 1.4.0 Build 127，未正式发布。最新正式版为 [1.3.0 Build 122](https://github.com/yann359/Unora/releases/tag/ios-v1.3.0)，标签 `ios-v1.3.0` 指向 `df87f90`。
