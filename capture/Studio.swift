@@ -6,7 +6,7 @@
             let b = app.buttons[name].firstMatch
             if b.waitForExistence(timeout: 3) && b.isHittable { b.tap() }
         }
-        wait(3)
+        wait(5)
         capture("homepage")
         let root = app.coordinate(withNormalizedOffset: .zero)
         func pt(_ x:CGFloat, _ y:CGFloat) -> XCUICoordinate {
@@ -60,4 +60,5 @@
         wait(2.5)
         capture("control")
     }
+
 
