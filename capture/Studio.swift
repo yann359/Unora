@@ -6,6 +6,9 @@
             let b = app.buttons[name].firstMatch
             if b.waitForExistence(timeout: 3) && b.isHittable { b.tap() }
         }
+        func pt(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset: CGVector(dx:x,dy:y))
+        }
         wait(7)
         tab("音乐库")
         hit("本地音乐")
@@ -32,3 +35,4 @@
         capture("control")
         app.activate(); wait(2)
     }
+
