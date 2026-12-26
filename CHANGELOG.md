@@ -2,6 +2,9 @@
 
 ## Unora 1.4.1 测试版
 
+2026-12-26 · Build 130 · [测试预发布](https://github.com/yann359/Unora/releases/tag/build-130) · [自行签名 IPA](https://github.com/yann359/Unora/releases/download/build-130/Unora-v1.4.1-Build130.ipa) · [构建和回归](https://github.com/yann359/Unora/actions/runs/51958688377)
+
+- 模拟器 122 项原生测试和 4 项专项界面测试通过。已核验公开下载，SHA-256 为 `3570a163bed0a73a2aa560f0898dbdda5ddf5a9b431b2086d510480de28c4907`。
 - 已有同录音候选时，优先核验其整曲播放能力。单个音频服务器连接失败时，不再直接提示设备离线。
 
 - 修复启用平台筛选、播放链接失效后的同录音换源、队列预加载与当前播放共享失败状态的问题。

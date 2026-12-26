@@ -1,21 +1,25 @@
 # Unora 开发交接
 
-## 2026-12-26 · P0 在线播放稳定性修复
+## 2026-12-26 · 1.4.1 Build 130 · P0 在线播放稳定性测试版
 
-1. **版本与 Build**。从 1.4.0 Build 127 开始，目标 1.4.1 分支测试包，正式版仍为 1.3.0 Build 122。
-2. **Git 状态**。`fix/ios-playback-1.4.1` 从与远程一致的 `f07ad4d` 分出，`f208959` 保留之前未提交的交接文档。新分支暂未推送。
-3. **架构与核心功能**。SwiftUI → AudioEngine → AudioFiles / NativeClient → GoBridge → Go 录音匹配与平台解析 → AVQueuePlayer。需要 Referer 的音流由 MediaStream 代理字节请求。
-4. **本阶段目标**。可控复现截断、换源和恢复故障，保留播放意图、身份、权限和在线播放方式。
-5. **已完成修改**。建立独立分支，审计播放器、桥接、匹配、鉴权及传输。后续阶段见下方进展。
-6. **未完成任务**。起点待补回归、修复、模拟器构建与包体验证。
-7. **未解决问题**。用户暂无固定复现曲目，不能将所有失败归于同一原因。
-8. **测试与构建**。已查 [Build 127](https://github.com/yann359/Unora/actions/runs/51767913147) 成功，当前尚未重跑。未做公开平台抽样和真机授权。
-9. **工作目录与独立工作树**。`%USERPROFILE%/Documents/ChatGPT/apple music/Unora`，当前修复分支，独立工作树无。用 `git worktree list` 核实。
-10. **下一步与注意事项**。在仓库根目录检查 `git status -sb`，按最新阶段继续，不动正式标签、用户库与 Keychain。
+[测试预发布](https://github.com/yann359/Unora/releases/tag/build-130) · [自行签名 IPA](https://github.com/yann359/Unora/releases/download/build-130/Unora-v1.4.1-Build130.ipa) · [Actions](https://github.com/yann359/Unora/actions/runs/51958688377)
+
+1. **版本与 Build**。1.4.1 Build 130（原生工作流第 30 次运行加 100），测试标签 `build-130`。正式 Latest 仍为 1.3.0 Build 122，`ios-v1.3.0` 指向 `df87f90`。未发布 128、129。
+2. **Git 状态**。`fix/ios-playback-1.4.1` 基于 `feature/coda-accounts-and-lyrics` 的 `f07ad4d`。`f208959` 单独保存原有未提交的交接文档。记录时 HEAD、远程修复分支和测试标签均为 `14ee05913b5c72062df02e0a4bf58292a12daf5d`（测试服务根据实际交付字节断流）。交付记录单独提交，除本文件与 CHANGELOG.md 外无待提交修改。未合并到 main。
+3. **架构与核心功能**。SwiftUI → AudioEngine → AudioFiles / NativeClient → GoBridge → Go 平台授权与同录音解析 → MediaStream → AVQueuePlayer。需要 Referer 的渐进流经字节代理，其余仍用系统传输。两种服务模式共用播放器、歌词与资料库。
+4. **本阶段目标**。从 1.4.0 Build 127 出发，减少解析失败、异常提前结束和误报离线。不得绕过授权、下载整曲、跳歌掩盖错误或用其他版本替代同录音。
+5. **已完成修改**。MusicService / AudioModel / NativeClient 将可用平台和失败录音限定在请求内，Go 在直连、搜索候选、缓存映射和新搜索时复核，排除失败 ID，取消后收尾同组探测。MediaStream 校验区间、长度、总长、响应标记并从已交付偏移续传。AudioEngine 按队列项隔离恢复、监听失败与卡顿、检查异常结束，原平台重新解析一次，替代播放项限制为四个。播放器右上角「…」可复制最近一次脱敏诊断。未改数据库、Keychain、应用标识或歌词实现。
+6. **未完成任务**。开发、分支推送、模拟器、预发布与匿名下载验收完成。等待真实 iPhone 验证重签、账号恢复、锁屏长播、来电、AirPlay、蓝牙、网络切换及性能。外部插件隔离仍为后续工作。
+7. **未解决问题**。无用户可稳定复现的具体录音，不能推算全平台成功率。官方试听、地区、订阅和 Spotify Client ID 限制仍存在。无 Range 的服务只支持顺序播放及有限前缀丢弃，不能保证任意位置拖动。平台标注时长与实际录音差异过大可能触发保守换源。播放结束改为先检查当前项再推进原生队列，需真机确认锁屏衔接和间隔。
+8. **测试与构建**。Go 四包关闭缓存通过、go vet 通过，五项针对性用例 50 轮通过。Node 6 项和打包脚本 7 项通过。Xcode 26.3、iPhone 17 Pro Max 模拟器上 122 项原生 XCTest 和 4 项专项 UI 测试通过，覆盖合成 WAV 与受控回环 HTTP 403、断流、精确续传、短分段、拖动、正常结束，以及暂停、换源、失败耗尽和快速切歌。未抽样真实音乐平台公开接口，未做真机授权。七个发布附件已核对，400 个源码文件逐一匹配。匿名下载 14,799,257 字节，ZIP CRC、arm64、iOS 18、后台 audio、无签名、许可、`com.guohuiyuan.musicdl.nativedesign` 和提交标识均通过。SHA-256 为 `3570a163bed0a73a2aa560f0898dbdda5ddf5a9b431b2086d510480de28c4907`。
+9. **工作目录与独立工作树**。`%USERPROFILE%/Documents/ChatGPT/apple music/Unora`，当前修复分支，独立工作树无。用 `git worktree list` 核实。已核验包在 `../outputs/unora/51958688377/`，其他机器可从上方测试预发布获取。
+10. **下一步与注意事项**。先用 `git status -sb` 和 `git log -1 --oneline` 确认现场。真机测试前备份用户数据并沿用相同签名团队与钥匙串访问组，不卸载旧版。对有整曲授权的曲目依次测试长暂停、锁屏切歌、中途换网、拖动到最后一分钟。失败时复制最近播放诊断，记录平台、发生时间和预期时长，不收集账户、签名 URL 或凭据。
 
 ### 阶段进展（新记录在前）
 
 <!-- P0 progress -->
+- Build 130 全流程成功。日志显示 Xcode 26.3、iPhone 17 Pro Max 模拟器 122 项原生、4 项专项 UI 均通过，含精确续传及正常结束。准备 build-130 测试预发布，待匿名下载验证。
+- Build 130（14ee059）设备编译及独立包体验证通过，400 个源码文件与构建提交一致。arm64、iOS 18、原 Bundle ID、无签名、后台音频、CRC 通过。14,799,257 字节，SHA-256 为 3570a163bed0a73a2aa560f0898dbdda5ddf5a9b431b2086d510480de28c4907。等待 [Actions](https://github.com/yann359/Unora/actions/runs/51958688377) 模拟器测试。
 - Build 129 模拟器 122 项中 121 通过。受控 403 刷新、拖动、自然结束均成功，但服务端未观察到预期偏移，禁止交付该包。Build 130 改为测试服务等客户端已向 AVFoundation 实际提交前缀后才断开，再断言下一段来自该精确位置。观测钩子只在 Debug 编译，不修改正式传输策略。
 - Build 129 已下载并独立核验。400 个源码文件与 8e6dc2e 一致，设备包 14,799,265 字节，CRC、arm64、iOS 18、后台 audio、无签名、Bundle ID 均正确。SHA-256 为 023b4067483195c2c2287719fff644e740e0812b87d325b95ebe315d47dd7d8a。等待模拟器最终结果。
 - 已推送 8e6dc2e，正在执行 [Build 129](https://github.com/yann359/Unora/actions/runs/51956261644)。等待原生 XCTest、专项 UI 及产物校验，不将 128 作为交付版本。
