@@ -195,11 +195,15 @@ final class AudioEngineTests: XCTestCase {
                                    temporary: "", source: song.source, id: song.id)
         })
         defer { engine.shutdown() }
+        engine.rangeDelivered = { next in server.delivered(next) }
         var song = songs(1)[0]; song.source = "qq"
         engine.handle(PlaybackRequest(action: "queue", songs: [song], index: 0, loop: "none", order: "list"))
         engine.play()
         for _ in 0..<200 where !engine.isPlaying && engine.playerFacingError == nil { try await Task.sleep(for: .milliseconds(40)) }
         XCTAssertTrue(engine.isPlaying, engine.lastPlaybackDiagnostic ?? "no playback")
+        for _ in 0..<100 where !server.resumed && engine.isPlaying {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         engine.pause()
         engine.seek(0.4)
         for _ in 0..<100 {
@@ -219,7 +223,7 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertNil(engine.playerFacingError)
         let resolutions = await links.count
         XCTAssertEqual(resolutions, 2)
-        XCTAssertTrue(server.resumed)
+        XCTAssertTrue(server.resumed, server.history)
         XCTAssertFalse(engine.lastPlaybackDiagnostic?.contains("http://") == true)
     }
 

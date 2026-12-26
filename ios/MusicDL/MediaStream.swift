@@ -26,6 +26,12 @@ final class MediaStream {
         asset = AVURLAsset(url: media.url, options: options)
     }
 
+    #if DEBUG
+    func observeDelivery(_ callback: @escaping @Sendable (Int64) -> Void) {
+        guard let loader else { return }
+        loader.queue.async { loader.delivered = callback }
+    }
+    #endif
     var lastFailure: PlaybackFault? { loader?.lastFailure }
     deinit { loader?.close() }
 }
@@ -154,6 +160,9 @@ private final class StreamRangeLoader: NSObject, AVAssetResourceLoaderDelegate, 
     private var validator: String?
     private var sequential = false
     private let lock = NSLock()
+    #if DEBUG
+    var delivered: (@Sendable (Int64) -> Void)?
+    #endif
     private var failure: PlaybackFault?
     var lastFailure: PlaybackFault? { lock.withLock { failure } }
 
@@ -270,7 +279,12 @@ private final class StreamRangeLoader: NSObject, AVAssetResourceLoaderDelegate, 
         do {
             let bytes = data.dropFirst(transfer.cursor.skipPrefix(data.count))
             let count = try transfer.cursor.consume(bytes.count)
-            if count > 0 { sink.respond(with: Data(bytes.prefix(count))) }
+            if count > 0 {
+                sink.respond(with: Data(bytes.prefix(count)))
+                #if DEBUG
+                delivered?(transfer.cursor.next)
+                #endif
+            }
             if transfer.cursor.complete {
                 transfer.loading.finishLoading()
                 dataTask.cancel()

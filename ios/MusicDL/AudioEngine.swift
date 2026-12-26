@@ -24,6 +24,9 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         var resumed = false
         var trace: [String] = []
     }
+    #if DEBUG
+    var rangeDelivered: (@Sendable (Int64) -> Void)?
+    #endif
     private var attempts: [ObjectIdentifier: Attempt] = [:]
     private var pendingNext: Int?
     private var online = true
@@ -517,6 +520,9 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
                         attempt.switches += 1
                     }
                     let stream = MediaStream(prepared)
+                    #if DEBUG
+                    if let callback = self.rangeDelivered { stream.observeDelivery(callback) }
+                    #endif
                     let item = AVPlayerItem(asset: stream.asset)
                     guard self.player.canInsert(item, after: self.player.items().last) else {
                         throw NativeError.message("无法加入原生播放队列")

@@ -8,6 +8,10 @@ final class PlaybackFixture: @unchecked Sendable {
     private let listener: NWListener
     private let audio: Data
     private var interrupted: Int?
+    private var hanging: NWConnection?
+    private var deliveredThrough: Int?
+    private var requests: [Int] = []
+    var history: String { queue.sync { "starts=\(requests), delivered=\(String(describing: deliveredThrough))" } }
     private var continued = false
     var resumed: Bool { queue.sync { continued } }
     private var readyURL: URL?
@@ -29,7 +33,15 @@ final class PlaybackFixture: @unchecked Sendable {
             connection.start(queue: self.queue)
             connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
                 guard let self, let data else { connection.cancel(); return }
+                let before = self.interrupted
                 let reply = self.reply(String(decoding: data, as: UTF8.self).lowercased())
+                if before == nil && self.interrupted != nil {
+                    // Withhold the tail. Close only when URLSession has handed
+                    // the prefix to AVFoundation, not when the socket accepts it.
+                    self.hanging = connection
+                    connection.send(content: reply, completion: .contentProcessed { _ in })
+                    return
+                }
                 connection.send(content: reply, contentContext: .finalMessage, isComplete: true,
                                 completion: .contentProcessed { _ in connection.cancel() })
             }
@@ -37,7 +49,19 @@ final class PlaybackFixture: @unchecked Sendable {
         listener.start(queue: queue)
     }
 
-    func stop() { listener.cancel() }
+    func delivered(_ next: Int64) {
+        queue.async {
+            guard let pending = self.hanging, self.interrupted == Int(next) else { return }
+            self.deliveredThrough = Int(next)
+            self.hanging = nil
+            pending.cancel()
+        }
+    }
+
+    func stop() {
+        listener.cancel()
+        queue.async { self.hanging?.cancel() }
+    }
 
     private func reply(_ request: String) -> Data {
         guard request.hasPrefix("get /capped.wav"), request.contains("referer: https://example.invalid/"),
@@ -51,10 +75,11 @@ final class PlaybackFixture: @unchecked Sendable {
         guard start <= end else {
             return Data("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */\(audio.count)\r\nContent-Length: 0\r\n\r\n".utf8)
         }
-        if start == interrupted { continued = true }
+        requests.append(start)
+        if start == deliveredThrough { continued = true }
         let header = "HTTP/1.1 206 Partial Content\r\nContent-Type: audio/wav\r\nContent-Range: bytes \(start)-\(end)/\(audio.count)\r\nContent-Length: \(end - start + 1)\r\nConnection: close\r\n\r\n"
         var stop = end + 1
-        if interrupted == nil && stop - start > 4096 {
+        if interrupted == nil && start >= 16384 && stop - start > 4096 {
             stop = start + 4096
             interrupted = stop
         }

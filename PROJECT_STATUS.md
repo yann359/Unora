@@ -16,6 +16,9 @@
 ### 阶段进展（新记录在前）
 
 <!-- P0 progress -->
+- Build 129 模拟器 122 项中 121 通过。受控 403 刷新、拖动、自然结束均成功，但服务端未观察到预期偏移，禁止交付该包。Build 130 改为测试服务等客户端已向 AVFoundation 实际提交前缀后才断开，再断言下一段来自该精确位置。观测钩子只在 Debug 编译，不修改正式传输策略。
+- Build 129 已下载并独立核验。400 个源码文件与 8e6dc2e 一致，设备包 14,799,265 字节，CRC、arm64、iOS 18、后台 audio、无签名、Bundle ID 均正确。SHA-256 为 023b4067483195c2c2287719fff644e740e0812b87d325b95ebe315d47dd7d8a。等待模拟器最终结果。
+- 已推送 8e6dc2e，正在执行 [Build 129](https://github.com/yann359/Unora/actions/runs/51956261644)。等待原生 XCTest、专项 UI 及产物校验，不将 128 作为交付版本。
 - Build 128 设备编译成功。模拟器 120 个测试中 1 个用例失败、6 条断言，原因是回环测试服务就绪前读到了端口 0。改为监听 ready 后读取有效端口，保留全部断言。新增恢复耗尽后显式重播和单 CDN 离线回归，测试版 1.4.1 目标 Build 129。整曲候选优先核验测试已由失败变为通过，大文件分段上限按大小调整至 128–4096。Go 四包无缓存、go vet、针对性 50 轮通过。
 - 加压回归。Build 128 启动后，本机连续重复 TestGlassFallbackUsesActualAudioAndReturnsResolvedRecording 发现并发探测返回后残留任务干扰下一轮。取消后等待同组探测退出并固定请求使用的适配器，五项针对性测试已连跑 50 轮通过，四包 go vet 通过。该增量尚未推送，需新构建。
 - 已推送 6e4bced，Build 128 正在运行。见 [Actions](https://github.com/yann359/Unora/actions/runs/51954160868)。本地修复分支跟踪远程同名分支，未触碰 main 和正式发布。
