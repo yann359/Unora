@@ -1,5 +1,9 @@
 # 更新记录
 
+## 2026-12-26 · 开发规范
+
+- 新增跨账号、跨工作空间交接规范。每完成一个重要阶段立即更新 `PROJECT_STATUS.md`，记录版本、分支、工作树、改动、验证结果和下一步，禁止记录凭据。应用版本及 Build 不变。
+
 ## Unora 1.4.0 测试版
 
 Build 127 · [构建与测试](https://github.com/yann359/Unora/actions/runs/51767913147) · [限时测试包](https://github.com/yann359/Unora/actions/runs/51767913147/artifacts/17843610651)

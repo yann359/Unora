@@ -1,5 +1,18 @@
 # Unora 开发交接
 
+## 2026-12-26 · 跨账号交接规范
+
+1. **版本与 Build**。开发版 1.4.0 Build 127，未正式发布。最新正式版为 [1.3.0 Build 122](https://github.com/yann359/Unora/releases/tag/ios-v1.3.0)，标签 `ios-v1.3.0` 指向 `df87f90`。
+2. **Git 状态**。`feature/coda-accounts-and-lyrics`，记录时 HEAD 为 `f07ad4d`（补充 Build 127 验证结果和待验项），与远程同名分支一致，比远程 `main`（`9b17428`）领先 10 个提交。此时本次三份文档修改仅在本地，未提交、未推送。
+3. **架构与核心功能**。iOS 端以 SwiftUI 的 `ios/MusicDL/NativeRoot.swift` 组织页面，`NativeClient.swift` 经 Go 桥接访问音乐服务和资料库。经典与 Coda 增强模式共用 `AudioEngine.swift`、队列和用户资料库。`LyricsPane.swift` 按播放时钟显示逐字歌词，无逐字时间时回退到逐行。
+4. **本阶段目标**。让新账号或工作空间仅凭仓库文件和 Git 现场即可定位开发基线、待验项及下一步。
+5. **已完成修改**。`AGENTS.md` 增加分阶段记录、十项交接要求、恢复步骤及保密规则。本文件补充当前交接，`CHANGELOG.md` 单列开发规范变更。未改应用、构建流程或版本号。
+6. **未完成任务**。规范已写入本地。跨设备共享仍需将文档提交并推送到目标分支。产品侧待真机验证账号恢复、授权、后台播放及性能，外部插件隔离待开发。
+7. **未解决问题**。Build 127 未配置 Spotify Client ID，无法直接验证该登录流程。现有插件仅支持受限离线目录。上次检查时 Codex 的 GitHub 插件提示需重新授权，本机 Git 授权可用，换账号后需重新核实。
+8. **测试与构建**。本阶段核对了版本配置、Git 工作树、远程分支、正式标签和 GitHub Actions 记录，未重新构建或运行应用测试。[Build 127](https://github.com/yann359/Unora/actions/runs/51767913147) 使用 `6ae769b`，第二次尝试成功。历史模拟器结果为 111 项原生测试和 4 项专项 UI 测试通过。本阶段未抽测音乐平台公开接口，真机授权待验。
+9. **工作目录与独立工作树**。当前在 `%USERPROFILE%/Documents/ChatGPT/apple music/Unora` 仓库根目录，使用上述开发分支。独立工作树无。换环境后用 `git rev-parse --show-toplevel` 和 `git worktree list` 定位。
+10. **下一步与注意事项**。在仓库根目录运行 `git status -sb` 和 `git log -1 --oneline`，核对分支及三份文档是否已提交。继续 Build 127 验收时，先核对签名团队与钥匙串访问组，保留原有数据，再按 `docs/music-account-connection-matrix.md` 检查真机账号恢复与平台授权。逐项记录结果，不保存凭据。
+
 ## 1.4.0 分支测试 · Build 127 · 未正式发布
 
 [分支构建](https://github.com/yann359/Unora/actions/runs/51767913147) · [未签名 IPA 与源码](https://github.com/yann359/Unora/actions/runs/51767913147/artifacts/17843610651) · [界面回归](https://github.com/yann359/Unora/actions/runs/51767913147/artifacts/17842688356)
