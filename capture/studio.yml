@@ -1,0 +1,56 @@
+name: Unora studio capture
+on:
+  push:
+    branches: [promo/studio-130]
+    paths: ['capture/**', '.github/workflows/studio.yml']
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: macos-15
+    timeout-minutes: 26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.1'
+      - run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          command -v xcodegen || brew install xcodegen
+          mkdir -p footage
+          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(max((k,d["udid"]) for k,v in json.load(sys.stdin)["devices"].items() if "iOS-26" in k for d in v if d["name"]=="iPhone 17 Pro Max")[1])')
+          xcrun simctl boot "$id" || true
+          echo "UDID=$id" >> "$GITHUB_ENV"
+          python3 capture/fixtures.py
+          bash ios/scripts/build-go.sh simulator
+          cd ios && xcodegen generate
+      - run: |
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl ui "$UDID" appearance dark
+          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
+          xcodebuild -project ios/MusicDL.xcodeproj -scheme MusicDLVisual -configuration Debug -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build-for-testing > build.log || { grep -C2 'error:' build.log; exit 1; }
+      - name: Film
+        run: |
+          python3 -m http.server 8917 --bind 127.0.0.1 --directory capture/art &
+          xcrun simctl io "$UDID" recordVideo --codec=h264 --mask=ignored footage/take.mp4 &
+          pid=$!
+          sleep 2
+          result=0
+          xcodebuild -project ios/MusicDL.xcodeproj -scheme MusicDLVisual -configuration Debug -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO -only-testing:MusicDLUITests/NativeVisualTests/testStudio -resultBundlePath Take.xcresult CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test-without-building || result=$?
+          kill -INT "$pid" || true
+          wait "$pid" || true
+          xcrun xcresulttool export attachments --path Take.xcresult --output-path stills || true
+          cp stills/*.png footage/ || true
+          cp stills/manifest.json footage/ || true
+          if [ ! -s footage/take.mp4 ]; then cp stills/*.mp4 footage/ || true; fi
+          exit "$result"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Unora-Studio-originals
+          path: footage/
+          compression-level: 0
+          retention-days: 14
+
