@@ -122,7 +122,10 @@ struct StreamCursor {
     }
 
     mutating func resume(after error: Error?) -> Bool {
-        guard !complete, ranges, continuations < 128 else { return false }
+        // Permit large recordings on CDNs capped at 16 KiB while bounding
+        // tiny-response loops independently of a server's claimed length.
+        let budget = min(4096, max(128, Int((total ?? 0) / 16384) + 4))
+        guard !complete, ranges, continuations < budget else { return false }
         if let error, !PlaybackFault(error).transient { return false }
         if segmentEnd != next {
             guard interruptions < 2 else { return false }

@@ -163,10 +163,11 @@ enum GoBridge {
     static func resolve(_ song: Song, fallback: Bool) async throws -> AssetDescriptor {
         if !fallback && song.source == "spotify" { try await MusicAccounts.shared.prepareSpotifySession() }
         var data = try JSONEncoder().encode(song)
-        if song.allowedSources != nil || fallback {
+        let includeAlternatives = fallback || (["apple", "spotify"].contains(song.source) && !song.alternatives.isEmpty)
+        if song.allowedSources != nil || includeAlternatives {
             var object = try JSONDecoder().decode([String: JSONValue].self, from: data)
             if let allowed = song.allowedSources { object["allowed_sources"] = try .encoded(allowed) }
-            if fallback {
+            if includeAlternatives {
                 object["failed_recordings"] = try .encoded(song.failedRecordings.sorted())
                 object["alternatives"] = try .encoded(Array(song.alternatives.prefix(12)))
             }

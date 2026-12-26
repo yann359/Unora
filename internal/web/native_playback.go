@@ -116,7 +116,16 @@ func NativePlaybackAssetContext(ctx context.Context, raw string, fallback bool) 
 		}
 		ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 		defer cancel()
-		asset, err = resolveNativeAsset(ctx, *song)
+		// A known search group may already contain a full, same-recording
+		// option. Only preview-first rows pay the cost of this bounded probe.
+		if song.Source == "apple" || song.Source == "spotify" {
+			probe, stop := context.WithTimeout(ctx, 1200*time.Millisecond)
+			asset, _ = policy.searchRows(probe, *song, raw)
+			stop()
+		}
+		if asset.URL == "" {
+			asset, err = resolveNativeAsset(ctx, *song)
+		}
 	}
 	if err != nil {
 		return "", err
@@ -139,9 +148,16 @@ func resolveNativeAsset(ctx context.Context, song model.Song) (nativeAsset, erro
 		assetURL = (&url.URL{Scheme: "file", Path: track.absPath}).String()
 	} else {
 		type unresolved struct{ url, temp string }
+		if err := ctx.Err(); err != nil {
+			return nativeAsset{}, err
+		}
+		prepare := nativePreparePlaybackSource
 		identity, _ := json.Marshal(song)
 		value, err := boundedSourceCallContext(ctx, song.Source, "playback-resolve", string(identity), func() (unresolved, error) {
-			url, temp, err := nativePreparePlaybackSource(&song)
+			if err := ctx.Err(); err != nil {
+				return unresolved{}, err
+			}
+			url, temp, err := prepare(&song)
 			return unresolved{url, temp}, err
 		})
 		if err != nil {

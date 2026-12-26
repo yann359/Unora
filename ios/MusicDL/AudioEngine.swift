@@ -16,6 +16,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         var refreshed = false
         var excluded = Set<String>()
         var rejected = Set<URL>()
+        var useFallback = false
         var switches = 0
         var cause: PlaybackFault?
         var recording = ""
@@ -440,9 +441,16 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         if current != nil { watchRecovery() }
     }
 
+    // One host may report -1009 while another CDN is reachable. Only the
+    // observed device path can turn that into a device-wide offline message.
+    private func checked(_ fault: PlaybackFault) -> PlaybackFault {
+        if online && fault.kind == .offline { return PlaybackFault(.service, code: fault.code) }
+        return fault
+    }
+
     private func prepare(_ song: Song, _ attempt: Attempt, preload: Bool) async throws -> AudioFiles.Prepared {
         let local = ["local", "local-file"].contains(song.source)
-        if attempt.switches == 0 {
+        if !attempt.useFallback {
             for pass in 0...1 {
                 do {
                     let result = try await files.prepare(song)
@@ -450,10 +458,10 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
                     break
                 } catch {
                     try Task.checkCancellation()
-                    let fault = PlaybackFault(error, default: .resolution)
+                    let fault = checked(PlaybackFault(error, default: .resolution))
                     if preload || local || error is CancellationError { throw error }
                     attempt.cause = fault
-                    if !online || fault.kind == .offline { throw PlaybackFault(.offline) }
+                    if !online && fault.transient { throw PlaybackFault(.offline, code: fault.code) }
                     let retry = pass == 0 && fault.transient && !attempt.refreshed
                     diagnose(attempt, fault, song.source, "resolve", retry ? "retry" : "match")
                     if !retry { break }
@@ -472,7 +480,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
             return result
         } catch {
             try Task.checkCancellation()
-            let fault = PlaybackFault(error, default: .resolution)
+            let fault = checked(PlaybackFault(error, default: .resolution))
             if fault.kind == .noMatch, let original = attempt.cause,
                ![.resolution, .unavailable].contains(original.kind) { throw original }
             throw fault
@@ -504,7 +512,10 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
                     guard self.revision == token && !Task.isCancelled else { return }
                     attempt.address = prepared.url
                     attempt.recording = prepared.source + ":" + prepared.id
-                    if prepared.source != song.source { attempt.switches += 1 }
+                    if prepared.source != song.source {
+                        attempt.useFallback = true
+                        attempt.switches += 1
+                    }
                     let stream = MediaStream(prepared)
                     let item = AVPlayerItem(asset: stream.asset)
                     guard self.player.canInsert(item, after: self.player.items().last) else {
@@ -533,7 +544,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
                         // Leave the sounding item's clock, budget and error untouched.
                         self.recordMediaEvent("preload-deferred")
                     } else {
-                        let fault = PlaybackFault(error, default: .resolution)
+                        let fault = self.checked(PlaybackFault(error, default: .resolution))
                         self.terminal(attempt, fault, song.source, "resolve")
                     }
                     self.publish()
@@ -597,7 +608,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
                       "error_code": String(fault.code), "http": String(fault.status ?? 0),
                       "seconds": String(Int(min(86400, max(0, savedPosition)))), "action": action]
         recordMediaEvent("playback-recovery", extra: fields)
-        let line = fields.keys.sorted().map { "\($0)=\(fields[$0]!)" }.joined(separator: " ")
+        let line = fields.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
         attempt.trace.append(line)
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         lastPlaybackDiagnostic = "Unora Build \(build)\n" + attempt.trace.suffix(10).joined(separator: "\n")
@@ -606,10 +617,10 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     private func terminal(_ attempt: Attempt, _ fault: PlaybackFault, _ source: String, _ stage: String) {
         let offline = !online && !["local", "local-file"].contains(source) && fault.transient
         let resumeWhenOnline = wantsPlayback && !interrupted
-        let issue = offline ? PlaybackFault(.offline) : fault
+        let issue = offline ? PlaybackFault(.offline, code: fault.code) : fault
         diagnose(attempt, issue, source, stage, offline && wantsPlayback ? "wait-network" : "failed")
         fail(issue.kind.message)
-        if offline && resumeWhenOnline { awaitingNetwork = true }
+        if issue.kind == .offline && resumeWhenOnline { awaitingNetwork = true }
     }
 
     func networkChanged(_ connected: Bool) {
@@ -626,10 +637,10 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         index = selected
         let source = activeSource ?? songs[selected].source
         let seconds = player.currentTime().seconds
-        savedPosition = pendingSeek?.seconds ?? (seconds.isFinite && seconds > 0 ? seconds : max(savedPosition, position))
+        savedPosition = pendingSeek?.seconds ?? (seconds.isFinite && seconds > 0 ? seconds : savedPosition)
         let http = item.errorLog()?.events.last?.errorStatusCode ?? 0
-        let fault = streams[id]?.lastFailure ?? ((400...599).contains(http)
-            ? PlaybackFault(http: http) : PlaybackFault(error ?? item.error))
+        let fault = checked(streams[id]?.lastFailure ?? ((400...599).contains(http)
+            ? PlaybackFault(http: http) : PlaybackFault(error ?? item.error)))
         attempt.cause = fault
         guard wantsPlayback, !interrupted else {
             diagnose(attempt, fault, source, "stream", "paused")
@@ -644,16 +655,16 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         if let url = attempt.address, [.expired, .unsupported, .permission].contains(fault.kind) {
             attempt.rejected.insert(url)
         }
-        if attempt.switches == 0 && !attempt.refreshed && ![.permission, .unsupported].contains(fault.kind) {
+        if !attempt.useFallback && !attempt.refreshed && ![.permission, .unsupported].contains(fault.kind) {
             attempt.refreshed = true
             diagnose(attempt, fault, source, "stream", "refresh")
         } else {
             attempt.excluded.insert(attempt.recording)
-            if attempt.switches == 0 { attempt.switches = 1 }
+            attempt.useFallback = true
             diagnose(attempt, fault, source, "stream", "next-match")
         }
         attempt.resumed = false
-        if isPlayingPreview { savedPosition = 0 }
+        if isPlayingPreview && attempt.useFallback { savedPosition = 0 }
         if player.status == .failed { recreatePlayer(recovery: attempt) }
         else { rebuild(keepingCurrent: false, position: savedPosition, recovery: attempt) }
     }
@@ -666,6 +677,10 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         if !isPlayingPreview && length.isFinite && elapsed.isFinite && elapsed + 2 < length {
             itemFailed(item, error: PlaybackFault(.truncated))
             return
+        }
+        if let attempt = attempts[ObjectIdentifier(item)], let cause = attempt.cause {
+            savedPosition = elapsed.isFinite ? max(0, elapsed) : savedPosition
+            diagnose(attempt, cause, activeSource ?? "", "end", isPlayingPreview ? "preview-ended" : "completed")
         }
         recoveryWatchdog?.cancel(); recoveryWatchdog = nil
         let next = pendingNext
@@ -723,7 +738,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         if let pendingSeek { savedPosition = pendingSeek.seconds; return }
         guard player.currentItem != nil else { return }
         let seconds = player.currentTime().seconds
-        if seconds.isFinite { savedPosition = max(0, seconds) }
+        if seconds.isFinite && seconds > 0 { savedPosition = seconds }
     }
 
     private func foregrounded() {
@@ -961,6 +976,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         let position = pendingSeek?.seconds ?? (elapsed.isFinite ? max(0, elapsed) : savedPosition)
         let length = duration.isFinite ? max(0, duration) : 0
         let playing = player.timeControlStatus == .playing
+        if playing && position > 0 && pendingSeek == nil { savedPosition = position }
         if self.position != position { self.position = position }
         if self.duration != length { self.duration = length }
         if self.isPlaying != playing { self.isPlaying = playing }

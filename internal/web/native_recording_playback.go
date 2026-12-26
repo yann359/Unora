@@ -130,7 +130,7 @@ func (p playbackPolicy) fallback(ctx context.Context, original model.Song) (nati
 		for _, choice := range batch {
 			go func() { asset, err := resolveAndProbe(attempt, choice.song); results <- result{asset, err, choice} }()
 		}
-		for range batch {
+		for received := 1; received <= len(batch); received++ {
 			outcome := <-results
 			if outcome.err != nil || ctx.Err() != nil {
 				continue
@@ -145,7 +145,13 @@ func (p playbackPolicy) fallback(ctx context.Context, original model.Song) (nati
 				playbackMappings.values[key] = playbackMapping{mappedSong, time.Now().Add(30 * time.Minute)}
 				playbackMappings.Unlock()
 			}
+			// Cancel the other probe before returning. The provider call pool
+			// may still own legacy I/O, but no sibling may start another HTTP
+			// probe or publish a result in the next playback request.
 			stop()
+			for ; received < len(batch); received++ {
+				<-results
+			}
 			return outcome.asset, nil
 		}
 		stop()
@@ -172,8 +178,12 @@ func (p playbackPolicy) searchCandidates(ctx context.Context, original model.Son
 		if ctx.Err() != nil || keyword == "" || (i == 1 && (title == query || len(part) > 0)) {
 			break
 		}
+		search := nativeSwitchSearch
 		songs, _ := boundedSourceCallContext(ctx, source, "recording-search", keyword, func() ([]model.Song, error) {
-			fn := nativeSwitchSearch(source)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			fn := search(source)
 			if fn == nil {
 				return nil, nil
 			}

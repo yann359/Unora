@@ -202,7 +202,9 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertTrue(engine.isPlaying, engine.lastPlaybackDiagnostic ?? "no playback")
         engine.pause()
         engine.seek(0.4)
-        for _ in 0..<100 where abs(engine.player.currentTime().seconds - 0.4) > 0.1 {
+        for _ in 0..<100 {
+            let actual = engine.player.currentTime().seconds
+            if actual.isFinite && abs(actual - 0.4) <= 0.1 { break }
             try await Task.sleep(for: .milliseconds(25))
         }
         XCTAssertEqual(engine.player.currentTime().seconds, 0.4, accuracy: 0.1)
@@ -219,6 +221,51 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertEqual(resolutions, 2)
         XCTAssertTrue(server.resumed)
         XCTAssertFalse(engine.lastPlaybackDiagnostic?.contains("http://") == true)
+    }
+
+    func testExhaustedSourcesStopUntilExplicitReplay() async throws {
+        let file = try fixture()
+        defer { try? FileManager.default.removeItem(at: file) }
+        actor Control {
+            var calls = 0
+            func next() -> Bool { calls += 1; return calls > 2 }
+        }
+        let probe = Control()
+        let engine = AudioEngine(files: AudioFiles { song, fallback in
+            if await probe.next() {
+                return AssetDescriptor(url: file, headers: [:], temporary: "", source: song.source, id: song.id)
+            }
+            throw PlaybackFault(fallback ? .noMatch : .permission)
+        })
+        defer { engine.shutdown() }
+        let queue = songs(1)
+        engine.handle(PlaybackRequest(action: "queue", songs: queue, index: 0, loop: "none", order: "list"))
+        engine.play()
+        for _ in 0..<80 where engine.playerFacingError == nil { try await Task.sleep(for: .milliseconds(30)) }
+        XCTAssertEqual(engine.playerFacingError, PlaybackFault.Kind.permission.message)
+        XCTAssertFalse(engine.showsPauseControl)
+        let count = await probe.calls
+        XCTAssertEqual(count, 2)
+        engine.play()
+        for _ in 0..<100 where !engine.isPlaying { try await Task.sleep(for: .milliseconds(30)) }
+        XCTAssertTrue(engine.isPlaying)
+        XCTAssertNil(engine.playerFacingError)
+    }
+
+    func testSingleOriginOfflineErrorWhilePathIsOnlineUsesAlternative() async throws {
+        let file = try fixture()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let engine = AudioEngine(files: AudioFiles { song, fallback in
+            guard fallback else { throw URLError(.notConnectedToInternet) }
+            return AssetDescriptor(url: file, headers: [:], temporary: "", source: "kuwo", id: "verified")
+        })
+        defer { engine.shutdown() }
+        engine.networkChanged(true)
+        engine.playSongs(songs(1))
+        for _ in 0..<100 where !engine.isPlaying { try await Task.sleep(for: .milliseconds(30)) }
+        XCTAssertTrue(engine.isPlaying)
+        XCTAssertNil(engine.playerFacingError)
+        XCTAssertEqual(engine.activeSource, "kuwo")
     }
 
     private func fixture() throws -> URL {

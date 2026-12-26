@@ -63,7 +63,7 @@ func TestRecoveryFiltersEveryRoute(t *testing.T) {
 		}
 		return "https://media.invalid/" + s.ID, "", nil
 	}
-	for _, tc := range []string{"alternatives", "mapping", "search", "expired", "empty", "direct"} {
+	for _, tc := range []string{"alternatives", "mapping", "search", "expired", "empty", "direct", "preview", "failedID", "disabledMapping"} {
 		t.Run(tc, func(t *testing.T) {
 			denied.Store(0)
 			p := map[string]any{"id": "p0", "source": "netease", "name": "Fixture", "artist": "CI", "album": "One", "duration": 180, "allowed_sources": []string{"kuwo"}, "failed_recordings": []string{"kuwo:failed"}}
@@ -72,6 +72,14 @@ func TestRecoveryFiltersEveryRoute(t *testing.T) {
 			switch tc {
 			case "alternatives":
 				p["alternatives"] = []model.Song{candidate("qq", "disabled"), candidate("kuwo", "failed"), candidate("kuwo", "good")}
+			case "preview":
+				p["source"] = "apple"
+				p["allowed_sources"] = []string{"apple", "kuwo"}
+				p["alternatives"] = []model.Song{candidate("kuwo", "good")}
+			case "failedID":
+				p["alternatives"] = []model.Song{candidate("kuwo", "failed"), candidate("kuwo", "good")}
+			case "disabledMapping":
+				playbackMappings.values[key] = playbackMapping{candidate("kuwo", "failed"), time.Now().Add(time.Minute)}
 			case "expired":
 				p["alternatives"] = []model.Song{candidate("kuwo", "expired"), candidate("kuwo", "good")}
 			case "mapping":
@@ -81,7 +89,7 @@ func TestRecoveryFiltersEveryRoute(t *testing.T) {
 			}
 			playbackMappings.Unlock()
 			raw, _ := json.Marshal(p)
-			data, err := NativePlaybackAsset(string(raw), tc != "direct")
+			data, err := NativePlaybackAsset(string(raw), tc != "direct" && tc != "preview")
 			if tc == "direct" || tc == "empty" {
 				if err == nil {
 					t.Error("disallowed result")
