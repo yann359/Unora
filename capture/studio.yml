@@ -33,18 +33,13 @@ jobs:
           xcodebuild -project ios/MusicDL.xcodeproj -scheme MusicDLVisual -configuration Debug -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build-for-testing > build.log || { grep -C2 'error:' build.log; exit 1; }
       - name: Film
         run: |
-          python3 -m http.server 8917 --bind 127.0.0.1 --directory capture/art &
-          xcrun simctl io "$UDID" recordVideo --codec=h264 --mask=ignored footage/take.mp4 &
-          pid=$!
-          sleep 2
+          python3 -m http.server 8917 --bind 127.0.0.1 --directory capture/art > /tmp/cover.log 2>&1 &
           result=0
-          xcodebuild -project ios/MusicDL.xcodeproj -scheme MusicDLVisual -configuration Debug -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO -only-testing:MusicDLUITests/NativeVisualTests/testStudio -resultBundlePath Take.xcresult CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test-without-building || result=$?
-          kill -INT "$pid" || true
-          wait "$pid" || true
+          python3 capture/record.py || result=$?
           xcrun xcresulttool export attachments --path Take.xcresult --output-path stills || true
           cp stills/*.png footage/ || true
           cp stills/manifest.json footage/ || true
-          if [ ! -s footage/take.mp4 ]; then cp stills/*.mp4 footage/ || true; fi
+          cp stills/*.mp4 footage/ || true
           exit "$result"
       - if: always()
         uses: actions/upload-artifact@v4
@@ -53,4 +48,6 @@ jobs:
           path: footage/
           compression-level: 0
           retention-days: 14
+
+
 
