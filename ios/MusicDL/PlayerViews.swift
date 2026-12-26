@@ -271,6 +271,9 @@ struct FullPlayer: View {
             }.accessibilityElement(children: .combine)
             Spacer()
             Menu {
+                if let report = audio.lastPlaybackDiagnostic {
+                    Button("复制最近播放诊断", systemImage: "doc.on.doc") { UIPasteboard.general.string = report }
+                }
                 Picker("播放速度", selection: $rate) { ForEach([0.5, 0.75, 1, 1.25, 1.5, 2], id: \.self) { value in Text("\(value, specifier: "%g")×").tag(value) } }
                 Button(audio.orderMode == "random" ? "关闭随机播放" : "随机播放", systemImage: "shuffle") { audio.setMode(loop: "all", order: audio.orderMode == "random" ? "list" : "random") }
                 Button(audio.loopMode == "one" ? "列表循环" : "单曲循环", systemImage: "repeat.1") { audio.setMode(loop: audio.loopMode == "one" ? "all" : "one", order: "list") }

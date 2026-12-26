@@ -11,7 +11,24 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     enum PlaybackState: String { case idle, preparing, ready, playing, paused, buffering, interrupted, recovering, error }
     @Published private(set) var playbackState: PlaybackState = .idle
     private var playbackError: String?
-    private var recoveryAttempts = 0
+    // Each queue occurrence owns its budget, including a repeat of the same ID.
+    private final class Attempt {
+        var refreshed = false
+        var excluded = Set<String>()
+        var rejected = Set<URL>()
+        var switches = 0
+        var cause: PlaybackFault?
+        var recording = ""
+        var address: URL?
+        var resumed = false
+        var trace: [String] = []
+    }
+    private var attempts: [ObjectIdentifier: Attempt] = [:]
+    private var pendingNext: Int?
+    private var online = true
+    private var awaitingNetwork = false
+    private var recovering = false
+    @Published private(set) var lastPlaybackDiagnostic: String?
     private var recoveryWatchdog: Task<Void, Never>?
     private var savedPosition: Double = 0
     private(set) var player = AVQueuePlayer()
@@ -54,8 +71,6 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     private var itemSources: [ObjectIdentifier: String] = [:]
     private var itemRecordings: [ObjectIdentifier: Song] = [:]
     private var streams: [ObjectIdentifier: MediaStream] = [:]
-    private var failedFallbacks = Set<String>()
-    private var refreshedOriginals = Set<String>()
     private var revision = 0
     private var pipeline: Task<Void, Never>?
     private var wantsPlayback = false
@@ -96,11 +111,21 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         observe(AVAudioSession.mediaServicesWereResetNotification) { [weak self] _ in self?.resetMediaServices() }
         observe(UIApplication.didBecomeActiveNotification) { [weak self] _ in self?.foregrounded() }
         observe(.AVPlayerItemDidPlayToEndTime) { [weak self] note in self?.didEnd(note) }
+        observe(.AVPlayerItemFailedToPlayToEndTime) { [weak self] note in
+            guard let item = note.object as? AVPlayerItem else { return }
+            self?.itemFailed(item, error: note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)
+        }
+        observe(.AVPlayerItemPlaybackStalled) { [weak self] note in
+            guard let self, let item = note.object as? AVPlayerItem, item === self.player.currentItem else { return }
+            self.watchRecovery()
+        }
         installNowPlayingSession()
     }
 
     private func installPlayerObservers() {
-        player.actionAtItemEnd = .advance
+        // Validate the ending item before the queue discards its clock and
+        // error log. The next item still preloads in the native queue.
+        player.actionAtItemEnd = .pause
         observations.append(player.observe(\.currentItem, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.currentItemChanged() }
         })
@@ -109,6 +134,12 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
                 self?.publish()
                 if self?.player.timeControlStatus == .waitingToPlayAtSpecifiedRate { self?.watchRecovery() }
                 self?.recordMediaEvent("player-time-control-changed")
+            }
+        })
+        observations.append(player.observe(\.status, options: [.new]) { [weak self] player, _ in
+            Task { @MainActor in
+                guard let self, player === self.player, player.status == .failed, let item = player.currentItem else { return }
+                self.itemFailed(item, error: player.error)
             }
         })
         observations.append(player.observe(\.rate, options: [.new]) { [weak self] _, _ in
@@ -139,11 +170,9 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
             let changed = incoming != songs || selected != index || request.loop != loop || request.order != order
             guard changed else { return }
             songs = incoming; index = selected
-            if !sameCurrent { savedPosition = 0; recoveryAttempts = 0 }
+            if !sameCurrent { savedPosition = 0; recovering = false }
             loop = ["all", "one", "none"].contains(request.loop ?? "") ? request.loop! : "all"
             order = request.order == "random" ? "random" : "list"
-            failedFallbacks.removeAll()
-            refreshedOriginals.removeAll()
             rebuild(keepingCurrent: sameCurrent)
         case "play": play()
         case "pause": pause()
@@ -191,8 +220,6 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         let elapsed = player.currentTime().seconds
         let seconds = pendingSeek?.seconds ?? (elapsed.isFinite ? elapsed : position)
         songs[index] = song
-        failedFallbacks.removeAll()
-        refreshedOriginals.removeAll()
         rebuild(keepingCurrent: false, position: seconds)
     }
 
@@ -223,10 +250,8 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
 
     func play() {
         guard !songs.isEmpty else { return }
-        if playbackError != nil, let key = currentSong?.key {
-            refreshedOriginals.remove(key)
-            failedFallbacks.remove(key)
-        }
+        let retry = playbackError != nil || awaitingNetwork
+        awaitingNetwork = false
         // Explicit intent supersedes an unmatched old interruption. Actual
         // audio-session activation is checked below when media is ready.
         interrupted = false; resumeAfterInterruption = false
@@ -235,10 +260,11 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         let missingFile = (player.currentItem?.asset as? AVURLAsset).map { $0.url.isFileURL && !FileManager.default.fileExists(atPath: $0.url.path) } ?? false
         if player.status == .failed || player.currentItem?.status == .failed || missingFile {
             recreatePlayer()
-        } else if player.currentItem == nil && !preparing {
+        } else if retry || (player.currentItem == nil && !preparing) {
             rebuild(keepingCurrent: false, position: savedPosition)
         }
         beginPreparationBackgroundTask()
+        watchRecovery()
         startPreparedPlayback()
         publish()
         recordMediaEvent("play-requested")
@@ -290,8 +316,9 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
     func pause() {
         endPreparationBackgroundTask()
         rememberPosition()
-        recoveryWatchdog?.cancel(); recoveryWatchdog = nil; recoveryAttempts = 0
+        recoveryWatchdog?.cancel(); recoveryWatchdog = nil; recovering = false
         wantsPlayback = false
+        awaitingNetwork = false
         resumeAfterInterruption = false
         player.pause()
         publish()
@@ -303,6 +330,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         nowPlayingSession?.automaticallyPublishesNowPlayingInfo = false
         player.removeAllItems(); itemIndices.removeAll(); itemSources.removeAll()
         itemRecordings.removeAll(); streams.removeAll()
+        attempts.removeAll(); pendingNext = nil; pendingSeek = nil; seekRevision += 1
         songs = []; sequence = []; index = 0; savedPosition = 0; playbackError = nil
         do {
             try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -328,7 +356,8 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
 
     func seek(_ seconds: Double) {
         guard seconds.isFinite, let item = player.currentItem else { return }
-        pendingSeek = (item, max(0, seconds))
+        savedPosition = max(0, seconds)
+        pendingSeek = (item, savedPosition)
         position = max(0, seconds)
         applyPendingSeek(for: item)
     }
@@ -354,6 +383,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         guard !songs.isEmpty else { return }
         if direction < 0 && player.currentTime().seconds > 3 { seek(0); return }
         if direction > 0, player.items().count > 1 {
+            pendingNext = nil
             player.advanceToNextItem()
             publish()
             return
@@ -379,11 +409,16 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         rebuild(keepingCurrent: keep, position: keep ? 0 : savedPosition)
     }
 
-    private func rebuild(keepingCurrent: Bool, position: Double = 0, forceFallback: Bool = false) {
+    private func rebuild(keepingCurrent: Bool, position: Double = 0, recovery: Attempt? = nil) {
         recoveryWatchdog?.cancel(); recoveryWatchdog = nil
         playbackError = nil
         revision += 1; pipeline?.cancel(); preparing = false
+        awaitingNetwork = false
+        pendingNext = nil
+        recovering = recovery != nil
         let current = keepingCurrent ? player.currentItem : nil
+        if current == nil { player.pause() }
+        attempts = attempts.filter { $0.key == current.map(ObjectIdentifier.init) }
         if current == nil { pendingSeek = nil; seekRevision += 1; savedPosition = max(0, position) }
         let currentSource = current.flatMap { itemSources[ObjectIdentifier($0)] }
         for item in player.items() where item !== current { player.remove(item) }
@@ -401,10 +436,50 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
             sequence.append(next); cursor = next
         }
         beginPreparationBackgroundTask()
-        fill(position: position, forceFallback: forceFallback)
+        fill(position: position, recovery: recovery)
+        if current != nil { watchRecovery() }
     }
 
-    private func fill(position: Double = 0, forceFallback: Bool = false) {
+    private func prepare(_ song: Song, _ attempt: Attempt, preload: Bool) async throws -> AudioFiles.Prepared {
+        let local = ["local", "local-file"].contains(song.source)
+        if attempt.switches == 0 {
+            for pass in 0...1 {
+                do {
+                    let result = try await files.prepare(song)
+                    if !attempt.rejected.contains(result.url) { return result }
+                    break
+                } catch {
+                    try Task.checkCancellation()
+                    let fault = PlaybackFault(error, default: .resolution)
+                    if preload || local || error is CancellationError { throw error }
+                    attempt.cause = fault
+                    if !online || fault.kind == .offline { throw PlaybackFault(.offline) }
+                    let retry = pass == 0 && fault.transient && !attempt.refreshed
+                    diagnose(attempt, fault, song.source, "resolve", retry ? "retry" : "match")
+                    if !retry { break }
+                    try await Task.sleep(for: .milliseconds(350))
+                }
+            }
+        }
+        var request = song
+        request.failedRecordings = attempt.excluded
+        do {
+            let result = try await files.prepare(request, fallback: true)
+            guard !attempt.excluded.contains(result.source + ":" + result.id),
+                  !attempt.rejected.contains(result.url) else { throw PlaybackFault(.noMatch) }
+            // A preview cannot resume a different recording at its full-song offset.
+            if savedPosition > 0, ["apple", "spotify"].contains(result.source) { throw PlaybackFault(.preview) }
+            return result
+        } catch {
+            try Task.checkCancellation()
+            let fault = PlaybackFault(error, default: .resolution)
+            if fault.kind == .noMatch, let original = attempt.cause,
+               ![.resolution, .unavailable].contains(original.kind) { throw original }
+            throw fault
+        }
+    }
+
+    private func fill(position: Double = 0, recovery: Attempt? = nil) {
         guard !preparing && !sequence.isEmpty else { return }
         preparing = true
         let token = revision
@@ -421,22 +496,22 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
                 let next = self.sequence.removeFirst()
                 guard self.songs.indices.contains(next) else { break }
                 let song = self.songs[next]
+                let preload = self.player.currentItem != nil
+                if preload { self.pendingNext = next }
+                let attempt = first ? (recovery ?? Attempt()) : Attempt()
                 do {
-                    let prepared: AudioFiles.Prepared
-                    do { prepared = try await self.files.prepare(song, fallback: first && forceFallback) }
-                    catch {
-                        if Task.isCancelled { return }
-                        if (first && forceFallback) || song.source == "local" || song.source == "local-file" { throw error }
-                        prepared = try await self.files.prepare(song, fallback: true)
-                    }
+                    let prepared = try await self.prepare(song, attempt, preload: preload)
                     guard self.revision == token && !Task.isCancelled else { return }
-                    if prepared.source != song.source { self.failedFallbacks.insert(song.key) }
+                    attempt.address = prepared.url
+                    attempt.recording = prepared.source + ":" + prepared.id
+                    if prepared.source != song.source { attempt.switches += 1 }
                     let stream = MediaStream(prepared)
                     let item = AVPlayerItem(asset: stream.asset)
                     guard self.player.canInsert(item, after: self.player.items().last) else {
                         throw NativeError.message("无法加入原生播放队列")
                     }
                     let itemID = ObjectIdentifier(item)
+                    self.attempts[itemID] = attempt
                     self.itemIndices[itemID] = next
                     self.itemSources[itemID] = prepared.source
                     self.itemRecordings[itemID] = prepared.song
@@ -446,17 +521,21 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
                     if self.nowPlayingSession?.automaticallyPublishesNowPlayingInfo == false {
                         self.nowPlayingSession?.automaticallyPublishesNowPlayingInfo = true
                     }
-                    if first && position > 0 { self.seek(position) }
+                    if first && !preload && position > 0 { self.seek(position) }
                     self.startPreparedPlayback()
                     self.message = prepared.source == song.source
                         ? "队列已就绪" : "已准备替代音源"
                     self.publish()
                 } catch {
                     guard self.revision == token && !Task.isCancelled else { return }
-                    self.recordMediaEvent("resolution-failed", extra: ["source": song.source])
-                    // Stop at a failed item; do not silently play a different song.
                     self.sequence.removeAll()
-                    if self.player.currentItem == nil { self.fail("暂时无法播放，请检查网络后重试，或尝试其他音源。") }
+                    if preload {
+                        // Leave the sounding item's clock, budget and error untouched.
+                        self.recordMediaEvent("preload-deferred")
+                    } else {
+                        let fault = PlaybackFault(error, default: .resolution)
+                        self.terminal(attempt, fault, song.source, "resolve")
+                    }
                     self.publish()
                     break
                 }
@@ -470,6 +549,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         recoveryWatchdog?.cancel()
         recoveryWatchdog = nil
         let activeIDs = Set(player.items().map(ObjectIdentifier.init))
+        attempts = attempts.filter { activeIDs.contains($0.key) }
         itemIndices = itemIndices.filter { activeIDs.contains($0.key) }
         itemSources = itemSources.filter { activeIDs.contains($0.key) }
         itemRecordings = itemRecordings.filter { activeIDs.contains($0.key) }
@@ -487,6 +567,13 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
                 guard let self, item === self.player.currentItem else { return }
                 if item.status == .failed { self.itemFailed(item) }
                 else if item.status == .readyToPlay {
+                    let actual = item.duration.seconds
+                    let expected = Double(self.currentSong?.duration ?? 0)
+                    if !self.isPlayingPreview, self.streams[ObjectIdentifier(item)]?.asset.url.isFileURL == false,
+                       actual.isFinite, actual > 0, expected >= 45, actual + max(12, expected * 0.1) < expected {
+                        self.itemFailed(item, error: PlaybackFault(.truncated))
+                        return
+                    }
                     self.applyPendingSeek(for: item)
                     self.startPreparedPlayback()
                     self.publish()
@@ -495,7 +582,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
             }
         }
         // A native preloaded queue bridges track boundaries even while WKWebView sleeps.
-        if !preparing && player.items().count < 2, let last = player.items().last,
+        if pendingNext == nil && !preparing && player.items().count < 2, let last = player.items().last,
            let lastIndex = itemIndices[ObjectIdentifier(last)], let next = nextIndex(after: lastIndex) {
             sequence.append(next); fill()
         }
@@ -503,31 +590,98 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         recordMediaEvent("player-item-changed")
     }
 
-    private func itemFailed(_ item: AVPlayerItem) {
-        guard item === player.currentItem, songs.indices.contains(index) else { return }
-        let key = songs[index].key
-        let position = player.currentTime().seconds
-        let failure = item.error as NSError?
-        recordMediaEvent("stream-failed", extra: ["source": activeSource ?? songs[index].source,
-                         "error_code": String(failure?.code ?? -1)])
-        let remote = !["local", "local-file"].contains(songs[index].source)
-        guard remote && !failedFallbacks.contains(key) else {
-            fail("暂时无法播放，请检查网络后重试，或尝试其他音源。")
+    private func diagnose(_ attempt: Attempt, _ fault: PlaybackFault, _ source: String,
+                          _ stage: String, _ action: String) {
+        let safe = MediaSessionDiagnostics.playbackSource(source)
+        let fields = ["source": safe, "stage": stage, "kind": fault.kind.rawValue,
+                      "error_code": String(fault.code), "http": String(fault.status ?? 0),
+                      "seconds": String(Int(min(86400, max(0, savedPosition)))), "action": action]
+        recordMediaEvent("playback-recovery", extra: fields)
+        let line = fields.keys.sorted().map { "\($0)=\(fields[$0]!)" }.joined(separator: " ")
+        attempt.trace.append(line)
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        lastPlaybackDiagnostic = "Unora Build \(build)\n" + attempt.trace.suffix(10).joined(separator: "\n")
+    }
+
+    private func terminal(_ attempt: Attempt, _ fault: PlaybackFault, _ source: String, _ stage: String) {
+        let offline = !online && !["local", "local-file"].contains(source) && fault.transient
+        let resumeWhenOnline = wantsPlayback && !interrupted
+        let issue = offline ? PlaybackFault(.offline) : fault
+        diagnose(attempt, issue, source, stage, offline && wantsPlayback ? "wait-network" : "failed")
+        fail(issue.kind.message)
+        if offline && resumeWhenOnline { awaitingNetwork = true }
+    }
+
+    func networkChanged(_ connected: Bool) {
+        online = connected
+        guard connected, awaitingNetwork, !interrupted else { return }
+        awaitingNetwork = false
+        play()
+    }
+
+    private func itemFailed(_ item: AVPlayerItem, error: Error? = nil) {
+        let id = ObjectIdentifier(item)
+        guard item === player.currentItem, let selected = itemIndices[id], songs.indices.contains(selected),
+              let attempt = attempts[id], playbackError == nil else { return }
+        index = selected
+        let source = activeSource ?? songs[selected].source
+        let seconds = player.currentTime().seconds
+        savedPosition = pendingSeek?.seconds ?? (seconds.isFinite && seconds > 0 ? seconds : max(savedPosition, position))
+        let http = item.errorLog()?.events.last?.errorStatusCode ?? 0
+        let fault = streams[id]?.lastFailure ?? ((400...599).contains(http)
+            ? PlaybackFault(http: http) : PlaybackFault(error ?? item.error))
+        attempt.cause = fault
+        guard wantsPlayback, !interrupted else {
+            diagnose(attempt, fault, source, "stream", "paused")
+            playbackError = fault.kind.message
+            publish()
             return
         }
-        let wasOriginal = activeSource == songs[index].source
-        let refresh = wasOriginal && refreshedOriginals.insert(key).inserted
-        if !refresh { failedFallbacks.insert(key) }
-        rebuild(keepingCurrent: false, position: position.isFinite ? position : 0, forceFallback: !refresh)
+        guard !["local", "local-file"].contains(source), attempt.switches < 4, online, fault.kind != .offline else {
+            terminal(attempt, fault, source, "stream")
+            return
+        }
+        if let url = attempt.address, [.expired, .unsupported, .permission].contains(fault.kind) {
+            attempt.rejected.insert(url)
+        }
+        if attempt.switches == 0 && !attempt.refreshed && ![.permission, .unsupported].contains(fault.kind) {
+            attempt.refreshed = true
+            diagnose(attempt, fault, source, "stream", "refresh")
+        } else {
+            attempt.excluded.insert(attempt.recording)
+            if attempt.switches == 0 { attempt.switches = 1 }
+            diagnose(attempt, fault, source, "stream", "next-match")
+        }
+        attempt.resumed = false
+        if isPlayingPreview { savedPosition = 0 }
+        if player.status == .failed { recreatePlayer(recovery: attempt) }
+        else { rebuild(keepingCurrent: false, position: savedPosition, recovery: attempt) }
     }
 
     private func didEnd(_ note: Notification) {
-        guard let item = note.object as? AVPlayerItem, itemIndices[ObjectIdentifier(item)] != nil else { return }
-        // KVO may already have delivered the next item. Only finish an exhausted queue.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.player.currentItem == nil, !self.preparing else { return }
-            self.wantsPlayback = false; self.publish()
+        guard let item = note.object as? AVPlayerItem, item === player.currentItem,
+              pendingSeek == nil, playbackError == nil, wantsPlayback, !interrupted else { return }
+        let length = item.duration.seconds
+        let elapsed = item.currentTime().seconds
+        if !isPlayingPreview && length.isFinite && elapsed.isFinite && elapsed + 2 < length {
+            itemFailed(item, error: PlaybackFault(.truncated))
+            return
         }
+        recoveryWatchdog?.cancel(); recoveryWatchdog = nil
+        let next = pendingNext
+        pendingNext = nil
+        savedPosition = 0
+        if player.items().count > 1 {
+            player.advanceToNextItem()
+        } else if let next {
+            // A failed or still-pending preload gets a fresh foreground budget.
+            index = next
+            rebuild(keepingCurrent: false)
+        } else {
+            wantsPlayback = false
+            player.removeAllItems()
+        }
+        publish()
     }
 
     private func interruption(_ note: Notification) {
@@ -579,7 +733,7 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         publish(includeQueue: true)
     }
 
-    private func recreatePlayer() {
+    private func recreatePlayer(recovery: Attempt? = nil) {
         recoveryWatchdog?.cancel(); recoveryWatchdog = nil
         rememberPosition()
         if let ticker { player.removeTimeObserver(ticker); self.ticker = nil }
@@ -589,28 +743,41 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         player = AVQueuePlayer()
         installNowPlayingSession()
         installPlayerObservers()
-        rebuild(keepingCurrent: false, position: savedPosition)
+        rebuild(keepingCurrent: false, position: savedPosition, recovery: recovery)
     }
 
     private func watchRecovery() {
-        guard recoveryWatchdog == nil, wantsPlayback, !interrupted, player.currentItem != nil else { return }
+        guard recoveryWatchdog == nil, wantsPlayback, !interrupted, let item = player.currentItem else { return }
         let token = revision
-        let initialItem = player.currentItem
-        let initialPosition = player.currentTime().seconds
-        recoveryWatchdog = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 8_000_000_000) } catch { return }
-            guard let self, token == self.revision, self.wantsPlayback, !self.interrupted else { return }
-            self.recoveryWatchdog = nil
-            let advanced = self.player.currentItem !== initialItem || self.player.currentTime().seconds > initialPosition + 0.05
-            if self.player.timeControlStatus == .playing && advanced { self.recoveryAttempts = 0; return }
-            guard self.recoveryAttempts < 1 else { self.fail("播放恢复失败，请点击播放重试，或手动更换音源。"); return }
-            self.recoveryAttempts += 1
-            do {
-                try self.activate()
-                self.message = "正在恢复原生播放与进度…"
-                self.recreatePlayer()
-                self.publish()
-            } catch { self.fail("音频暂不可用，请点击播放重试。") }
+        recoveryWatchdog = Task { [weak self, weak item] in
+            var previous = item?.currentTime().seconds ?? 0
+            var buffered = 0.0
+            var stagnant = 0
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                guard let self, let item, item === self.player.currentItem, token == self.revision,
+                      self.wantsPlayback, !self.interrupted, !Task.isCancelled else { return }
+                let seconds = item.currentTime().seconds
+                let buffer = item.loadedTimeRanges.last.map { CMTimeRangeGetEnd($0.timeRangeValue).seconds } ?? 0
+                let moving = seconds.isFinite && (!previous.isFinite || abs(seconds - previous) > 0.05)
+                let growing = buffer.isFinite && buffer > buffered + 0.1
+                stagnant = moving || growing ? 0 : stagnant + 1
+                previous = seconds
+                buffered = buffer
+                if moving, self.player.timeControlStatus == .playing, let attempt = self.attempts[ObjectIdentifier(item)],
+                   !attempt.trace.isEmpty && !attempt.resumed, let cause = attempt.cause {
+                    attempt.resumed = true
+                    self.rememberPosition()
+                    self.diagnose(attempt, cause, self.activeSource ?? "", "stream", "resumed")
+                }
+                let evaluating = self.player.reasonForWaitingToPlay == .evaluatingBufferingRate
+                guard stagnant >= (evaluating ? 4 : 3) else { continue }
+                self.recoveryWatchdog = nil
+                self.recordMediaEvent("clock-stalled", extra: [
+                    "stalls": String(item.accessLog()?.events.last?.numberOfStalls ?? 0)])
+                self.itemFailed(item, error: PlaybackFault(.timeout))
+                return
+            }
         }
     }
 
@@ -803,8 +970,8 @@ final class AudioEngine: NSObject, ObservableObject, MPNowPlayingSessionDelegate
         if songs.isEmpty { nextState = .idle }
         else if playbackError != nil { nextState = .error }
         else if interrupted { nextState = .interrupted }
-        else if playing { nextState = .playing; recoveryAttempts = 0 }
-        else if recoveryAttempts > 0 { nextState = .recovering }
+        else if playing { nextState = .playing; recovering = false }
+        else if recovering { nextState = .recovering }
         else if player.currentItem == nil && preparing { nextState = .preparing }
         else if wantsPlayback { nextState = .buffering }
         else { nextState = player.currentItem?.status == .readyToPlay ? .paused : .ready }

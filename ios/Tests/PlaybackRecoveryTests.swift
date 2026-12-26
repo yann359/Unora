@@ -61,6 +61,16 @@ final class PlaybackRecoveryTests: XCTestCase {
         XCTAssertFalse(lost.complete)
     }
 
+    func testDiagnosticWhitelistAndRequestIsolation() throws {
+        XCTAssertEqual(MediaSessionDiagnostics.playbackSource("https://invalid.test/?secret=1"), "other")
+        XCTAssertEqual(MediaSessionDiagnostics.playbackSource("qq"), "qq")
+        let data = try JSONEncoder().encode(Song(id: "1", source: "qq", name: "", artist: "", album: "",
+            cover: "", duration: 3, extra: "", failedRecordings: ["test"], allowedSources: ["qq"]))
+        let json = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(json.contains("failedRecordings"))
+        XCTAssertFalse(json.contains("allowedSources"))
+    }
+
     func testClassificationDoesNotBlameInternetForHTTPOrTruncation() {
         XCTAssertEqual(PlaybackFault(URLError(.notConnectedToInternet)).kind, .offline)
         XCTAssertEqual(PlaybackFault(URLError(.timedOut)).kind, .timeout)

@@ -10,6 +10,12 @@ enum MediaSessionDiagnostics {
     private static let sequenceLock = NSLock()
     private static var sequence: UInt64 = 0
 
+    static func playbackSource(_ value: String) -> String {
+        let known = ["netease", "qq", "kugou", "kuwo", "apple", "spotify", "migu", "soda",
+                     "bilibili", "fivesing", "jamendo", "joox", "qianqian", "local", "local-file"]
+        return known.contains(value) ? value : "other"
+    }
+
     static func record(_ event: String, fields: [String: String] = [:]) {
         var entry = fields
         sequenceLock.lock()

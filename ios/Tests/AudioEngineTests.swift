@@ -153,6 +153,74 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertFalse(engine.showsPauseControl)
     }
 
+    func testDisconnectAndReconnectionRespectUserPause() async throws {
+        let url = try fixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        for paused in [false, true] {
+            let engine = AudioEngine(files: AudioFiles { song, _ in
+                AssetDescriptor(url: url, headers: [:], temporary: "", source: "qq", id: song.id)
+            })
+            defer { engine.shutdown() }
+            engine.playSongs(songs(1))
+            for _ in 0..<100 where !engine.isPlaying { try await Task.sleep(for: .milliseconds(25)) }
+            engine.networkChanged(false)
+            NotificationCenter.default.post(name: .AVPlayerItemFailedToPlayToEndTime, object: engine.player.currentItem,
+                userInfo: [AVPlayerItemFailedToPlayToEndTimeErrorKey: URLError(.notConnectedToInternet)])
+            for _ in 0..<50 where engine.playerFacingError == nil { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertTrue(engine.playerFacingError?.contains("互联网") == true)
+            if paused { engine.pause() }
+            engine.networkChanged(true)
+            for _ in 0..<100 where !paused && !engine.isPlaying { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertEqual(engine.showsPauseControl, !paused)
+            XCTAssertEqual(engine.isPlaying, !paused)
+        }
+    }
+
+    func testCDNExpiredThenInterruptedAndCappedSegmentsReachNaturalEnd() async throws {
+        let file = try fixture()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let server = try PlaybackFixture(audio: Data(contentsOf: file))
+        defer { server.stop() }
+        for _ in 0..<100 where server.url == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let root = try XCTUnwrap(server.url)
+        actor Links {
+            var count = 0
+            func next() -> String { count += 1; return count == 1 ? "expired.wav" : "capped.wav" }
+        }
+        let links = Links()
+        let engine = AudioEngine(files: AudioFiles { song, fallback in
+            if fallback { throw PlaybackFault(.noMatch) }
+            let name = await links.next()
+            return AssetDescriptor(url: root.appendingPathComponent(name), headers: ["Referer": "https://example.invalid/"],
+                                   temporary: "", source: song.source, id: song.id)
+        })
+        defer { engine.shutdown() }
+        var song = songs(1)[0]; song.source = "qq"
+        engine.handle(PlaybackRequest(action: "queue", songs: [song], index: 0, loop: "none", order: "list"))
+        engine.play()
+        for _ in 0..<200 where !engine.isPlaying && engine.playerFacingError == nil { try await Task.sleep(for: .milliseconds(40)) }
+        XCTAssertTrue(engine.isPlaying, engine.lastPlaybackDiagnostic ?? "no playback")
+        engine.pause()
+        engine.seek(0.4)
+        for _ in 0..<100 where abs(engine.player.currentTime().seconds - 0.4) > 0.1 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(engine.player.currentTime().seconds, 0.4, accuracy: 0.1)
+        engine.play()
+        var furthest = 0.0
+        for _ in 0..<200 where engine.showsPauseControl {
+            furthest = max(furthest,engine.player.currentTime().seconds)
+            try await Task.sleep(for: .milliseconds(35))
+        }
+        XCTAssertGreaterThan(furthest, 1.2)
+        XCTAssertFalse(engine.showsPauseControl)
+        XCTAssertNil(engine.playerFacingError)
+        let resolutions = await links.count
+        XCTAssertEqual(resolutions, 2)
+        XCTAssertTrue(server.resumed)
+        XCTAssertFalse(engine.lastPlaybackDiagnostic?.contains("http://") == true)
+    }
+
     private func fixture() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
         let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
