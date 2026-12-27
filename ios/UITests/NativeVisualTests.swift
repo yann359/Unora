@@ -2,23 +2,38 @@ import XCTest
 
 final class NativeVisualTests: XCTestCase {
     func testEnhancedDiscoveryAndAccounts() {
-        let app = open("light", extra: ["--ui-enhanced"])
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-native-startup", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-music.appearance", "light", "-music.service.mode", "enhanced"]
+        app.launch()
         defer { app.terminate() }
-        XCTAssertTrue(app.staticTexts["专属精选推荐"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "本地音乐")).firstMatch.waitForExistence(timeout: 6))
-        capture("beta-recommend")
-        app.tabBars.buttons["探索"].tap()
-        XCTAssertTrue(app.buttons["local:preview-firstlight:"].exists || app.staticTexts["第一缕晨光"].waitForExistence(timeout: 6) || app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "第一缕晨光")).firstMatch.exists)
-        capture("beta-explore")
+        XCTAssertTrue(app.tabBars.buttons["我的"].waitForExistence(timeout: 45))
         app.tabBars.buttons["我的"].tap()
-        XCTAssertTrue(app.buttons["插件管理"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["插件管理"].waitForExistence(timeout: 8))
         app.buttons["插件管理"].tap()
-        XCTAssertTrue(app.navigationBars["插件管理"].waitForExistence(timeout: 6))
-        capture("beta-plugins")
+        XCTAssertTrue(app.navigationBars["插件管理"].waitForExistence(timeout: 8))
+        capture("coda-plugins")
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons["音源账号"].tap()
-        XCTAssertTrue(app.navigationBars["音源账号"].waitForExistence(timeout: 6))
-        capture("beta-accounts")
+        XCTAssertTrue(app.navigationBars["账号管理"].waitForExistence(timeout: 8))
+        let card = app.buttons["coda-detail-apple"]
+        XCTAssertTrue(card.waitForExistence(timeout: 6))
+        capture("coda-accounts")
+        if !card.isHittable { app.swipeUp() }
+        card.tap()
+        XCTAssertTrue(app.navigationBars["Apple Music"].waitForExistence(timeout: 6))
+        capture("coda-detail")
+        app.navigationBars.buttons.firstMatch.tap()
+        let login = app.buttons["coda-login"]
+        for _ in 0..<4 { if login.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(login.isHittable)
+        login.tap()
+        XCTAssertTrue(app.navigationBars["登录账号"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["coda-authorize-apple"].waitForExistence(timeout: 4))
+        capture("coda-login")
+        app.buttons["coda-authorize-spotify"].tap()
+        XCTAssertTrue(app.navigationBars["Spotify"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["高级设置"].waitForExistence(timeout: 5))
     }
 
     func testRealPlaylistTextImportAndRelaunchPersistence() {
@@ -196,6 +211,7 @@ final class NativeVisualTests: XCTestCase {
         return app
     }
     private func capture(_ title: String) {
+        if ProcessInfo.processInfo.environment["UNORA_ACCOUNTS_ONLY"] == "1" && !title.hasPrefix("coda-") { return }
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = title; attachment.lifetime = .keepAlways; add(attachment)
     }

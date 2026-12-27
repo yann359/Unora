@@ -11,7 +11,10 @@ struct ProfileScreen: View {
     var body: some View {
         List {
             Section("音乐与账号") {
-                NavigationLink { AccountsScreen() } label: {
+                NavigationLink {
+                    if client.mode == .enhanced { EnhancedAccountsScreen() }
+                    else { AccountsScreen() }
+                } label: {
                     Label {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("音源账号").font(.headline)
@@ -121,6 +124,16 @@ struct CookieScreen: View {
     }
 }
 
+struct QRLoginAttempt {
+    let source: String
+    let key: String
+    let expires: Date
+    let epoch: Int
+    func accepts(source: String, key: String, active: String?, epoch: Int, now: Date, cancelled: Bool) -> Bool {
+        !cancelled && now < expires && epoch == self.epoch && self.source == source && !key.isEmpty && self.key == key && active == key
+    }
+}
+
 struct QRLoginScreen: View {
     let source: String
     let name: String
@@ -156,12 +169,14 @@ struct QRLoginScreen: View {
             .onChange(of: phase, initial: true) { _, state in foreground = state == .active }
             .task(id: retry) {
                 do {
+                    let epoch = client.modeEpoch
                     let created = try await client.createQR(source: source)
                     try Task.checkCancellation()
                     guard created.source == source, !created.key.isEmpty else { throw MusicAccountError.invalidToken }
                     session = created
                     message = "等待确认"
                     let expiry = Date(timeIntervalSince1970: Double(created.expiresAt ?? 0))
+                    let attempt = QRLoginAttempt(source: source, key: created.key, expires: expiry, epoch: epoch)
                     var failures = 0
                     while Date() < expiry {
                         try await Task.sleep(nanoseconds: 2_000_000_000)
@@ -177,15 +192,22 @@ struct QRLoginScreen: View {
                         }
                         failures = 0
                         try Task.checkCancellation()
-                        guard result.source == source, result.key == created.key, session?.key == created.key, Date() < expiry else { break }
+                        guard attempt.accepts(source: result.source, key: result.key, active: session?.key, epoch: client.modeEpoch, now: Date(), cancelled: Task.isCancelled) else { break }
                         if result.status == "success" {
                             guard let value = result.cookie, !value.isEmpty else { throw MusicAccountError.invalidToken }
                             session = nil
                             message = "正在安全保存并验证账号…"
                             try await client.saveCookies([source: value])
-                            await model.accounts.validateLegacy(source: source, client: client)
                             try Task.checkCancellation()
-                            model.notify(model.accounts.summary(source).detail)
+                            guard epoch == client.modeEpoch else { return }
+                            if let plugin = client.platformPlugins.first(where: { $0.id == source }) {
+                                await plugin.refresh(client, model.accounts)
+                                model.notify(plugin.summary(client, model.accounts).detail)
+                            } else {
+                                await model.accounts.validateLegacy(source: source, client: client)
+                                try Task.checkCancellation()
+                                model.notify(model.accounts.summary(source).detail)
+                            }
                             dismiss()
                             return
                         }

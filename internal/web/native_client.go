@@ -135,6 +135,8 @@ func nativeSourceCatalog() map[string]interface{} {
 			"recommend":      source != "spotify" && nativeMembership(source, core.GetRecommendSourceNames()),
 			"category":       source != "spotify" && nativeMembership(source, core.GetPlaylistCategorySourceNames()),
 			"qr_login":       nativeMembership(source, coreQRLoginSources()),
+			"lyrics":         core.GetLyricFunc(source) != nil,
+			"playback":       core.GetDownloadFunc(source) != nil,
 			"user_playlists": nativeMembership(source, core.GetUserPlaylistSourceNames()),
 			"configured":     legacyAccountSource(source) && core.CM.Get(source) != "",
 		})
@@ -172,6 +174,8 @@ func NativeClientRequestContext(ctx context.Context, raw string) (output string,
 	switch request.Action {
 	case "service.status":
 		data = map[string]bool{"ready": nativeRoutes.Load() != nil}
+	case "accounts.profile":
+		data = nativeAccountProfile(nativeString(request.Params, "source"))
 	case "accounts.legacy.validate":
 		data = nativeValidateLegacyAccount(request.Params)
 	case "auth.spotify.session":

@@ -80,7 +80,8 @@ struct SpotifyProfile: Decodable, Equatable {
     struct Image: Decodable, Equatable { let url: URL? }
     var images: [Image]? = nil
     let displayName: String?
-    private enum CodingKeys: String, CodingKey { case id, images; case displayName = "display_name" }
+    var product: String? = nil
+    private enum CodingKeys: String, CodingKey { case id, images, product; case displayName = "display_name" }
 }
 
 struct SpotifyOAuthClient {

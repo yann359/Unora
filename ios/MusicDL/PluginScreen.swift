@@ -9,6 +9,8 @@ struct PluginScreen: View {
     @State private var pending: OfflinePlugin?
     @State private var busy = false
     @State private var problem: String?
+    @State private var operation: Task<Void, Never>?
+    @State private var reports = [String: String]()
     @State private var removing: String?
 
     var body: some View {
@@ -21,12 +23,20 @@ struct PluginScreen: View {
                 if busy { ProgressView() }
             } header: { Text("服务诊断") }
             Section {
+                Button("添加 Coda 社区索引") { run { try await plugins.index(MusicPlugins.community) } }
                 Button("从文件导入 .codaplugin") { importing = true }
                 TextField("HTTPS 直链", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                 Button("添加插件源 · index.json") { run { try await plugins.index(address); address = "" } }.disabled(address.isEmpty)
                 Button("从网址检查安装包") { download(address) }.disabled(address.isEmpty)
             } footer: {
-                Text("仅支持离线目录模板，最大 512 KB。不会执行任意脚本，也不会向插件提供网络、文件或账号权限。")
+                Text("索引上限 1 MB，可浏览第三方目录。外部安装限 512 KB 离线模板。不会执行任意脚本，也不会向插件提供网络、文件或账号权限。")
+            }
+            Section {
+                ForEach(client.platformPlugins) { plugin in
+                    NativePluginRow(plugin: plugin)
+                }
+            } header: { Text("原生平台插件") } footer: {
+                Text("随 Unora 更新与回退。关闭平台不退出账号。")
             }
             ForEach(plugins.registry.indexes.keys.sorted(), id: \.self) { url in
                 Section(url) {
@@ -35,7 +45,8 @@ struct PluginScreen: View {
                         Button { download(offer.url, offer) } label: {
                             VStack(alignment: .leading) {
                                 Text("\(offer.name) · \(offer.version)")
-                                Text(offer.url).font(.caption).foregroundStyle(.secondary)
+                                Text(reports[offer.url + offer.version] ?? offer.issue.map { "插件损坏 · " + $0 } ?? "索引可读 · 点按验证安装包")
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -48,20 +59,11 @@ struct PluginScreen: View {
                     pluginRow(id)
                 }
             }
-            Section("内置平台") {
-                ForEach(client.sources) { source in
-                    VStack(alignment: .leading) {
-                        Toggle(source.name, isOn: Binding(get: { client.provider.permits(source.id) }, set: { client.enable(source.id, $0) }))
-                        Text([source.search ? "搜索" : nil, source.recommend ? "推荐" : nil, source.toplist ? "榜单" : nil, source.userPlaylists ? "个人歌单" : nil].compactMap { $0 }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.secondary)
-                        if source.search && client.provider.permits(source.id) {
-                            Button("检测搜索服务") { run { await client.checkSearchHealth(source.id) } }.buttonStyle(.borderless)
-                            if let health = client.sourceSearchHealth[source.id] { Text(health.message).font(.footnote) }
-                        }
-                    }
-                }
-            }
         }.navigationTitle("插件管理").disabled(busy)
+        .onDisappear { operation?.cancel() }
+        .onChange(of: client.mode) { _, mode in
+            if mode != .enhanced { operation?.cancel(); pending = nil }
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             guard let url = try? result.get() else { return }
             run {
@@ -87,6 +89,8 @@ struct PluginScreen: View {
                             pending = nil
                             run {
                                 _ = try await p.invoke("search", "")
+                                try Task.checkCancellation()
+                                guard client.mode == .enhanced else { return }
                                 try plugins.install(p)
                                 client.resetService()
                             }
@@ -122,17 +126,32 @@ struct PluginScreen: View {
         Button("卸载 \(id)", role: .destructive) { removing = id }
     }
     private func download(_ url: String, _ offer: PluginOffer? = nil) {
-        run { pending = try OfflinePlugin(await MusicPlugins.download(url), expected: offer) }
+        run {
+            let key = url + (offer?.version ?? "")
+            if let issue = offer?.issue { problem = "插件损坏 · " + issue; return }
+            let data = try await MusicPlugins.download(url)
+            try Task.checkCancellation()
+            do {
+                pending = try OfflinePlugin(data, expected: offer)
+                reports[key] = PluginCompatibility.supported.rawValue
+            } catch {
+                let (state, reason) = PluginCompatibility.failure(error)
+                reports[key] = state.rawValue + " · " + reason
+                problem = reports[key]
+            }
+        }
     }
     private func run(_ action: @escaping @MainActor () async throws -> Void) {
-        guard !busy else { return }
+        guard !busy, client.mode == .enhanced else { return }
         busy = true; problem = nil
-        Task { @MainActor in
+        operation = Task { @MainActor in
             defer { busy = false }
-            do { try await action() }
+            do { try Task.checkCancellation(); try await action() }
+            catch is CancellationError { return }
+            catch let error as PluginArchive.Failure { problem = error.localizedDescription }
             catch let error as NativeError { problem = error.localizedDescription }
             catch let error as PluginManifest.Problem { problem = error.localizedDescription }
-            catch is URLError { problem = "下载失败，请检查网络和直链。" }
+            catch let error as URLError { problem = "连接失败（\(error.errorCode)）· \(error.localizedDescription)" }
             catch { problem = "文件损坏、格式不支持或存储不可用，未应用更改。" }
         }
     }

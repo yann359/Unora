@@ -1,5 +1,44 @@
 # Unora 开发交接
 
+## 2026-12-27 · 1.5.0 阶段三 · 增强界面与回归用例
+
+1. 1.5.0 测试版待分配 Build，工程预设 131。正式 1.3.0 Build 122。
+2. feature/ios-native-plugins-1.5.0，记录时 HEAD f5369f3，新增服务、界面、测试、工作流和文档待一起提交，尚无同名远程分支。
+3. 原生平台目录、独立启用偏好、按账号加密副本、受限离线扩展。经典界面与 Build 130 播放引擎保留。
+4. 对齐用户提供的卡片布局，缩短登录路径，验证双模式与账号隔离。
+5. 新建 EnhancedAccountsScreen、NativePlatformPlugin，复用扫码、MusicKit 和 Spotify 授权，Keychain 同设备备份，新增模式切换、扫码时效和插件传输测试。
+6. 下一阶段推送、原生编译、模拟器和包体检查。
+7. 缺外部资格的授权、手机与真实会员状态尚未验证，外部包只支持受限离线入口。
+8. 本阶段 Node 音频用例 6/6、Python 验包用例 7/7 和 git diff --check 通过。Go 结果见前段，Swift 未运行。
+9. 工作目录仓库根目录，独立工作树无。
+10. 对本分支 dispatch ios-native.yml，仅验收账号相关四张图；通过后单独发布 build-N 预发布，保留 Latest。
+
+## 2026-12-27 · 1.5.0 阶段二 · 服务与账号接口
+
+1. 目标 1.5.0，工程预设 131，实际 Build 待 Actions。正式版 1.3.0 Build 122。
+2. feature/ios-native-plugins-1.5.0 基线 f5369f3，分支未推送。本阶段 Swift、Go、工作流与文档未提交。
+3. GoBridge 原生目录 → NativePlatformPlugin → NativeClient。增强模式筛选搜索和允许的播放来源，仍由 Build 130 播放器负责恢复。
+4. 真实平台能力与离线插件分开，账号身份与平台权限分开。
+5. 加入资料响应白名单、按平台请求和限制重定向，会员无明确依据时未知。新增索引地址清洗、独立大小限制、HTTP 诊断。AGENTS 和 CI 已调整。
+6. 正在实现卡片、账号管理、测试。待模拟器与 IPA。
+7. 第三方远程 JS 未开放。公开包抽样网易云与酷狗返回 HTTP 503，不能推断用户原始失败原因。
+8. 新 Go 资料测试初次缺少解析器，补齐后 internal/spotify、internal/web、internal/appshell、core 测试通过，web 与 core vet 通过。未验证真机或真实登录。
+9. 仓库根目录，独立工作树无。
+10. 接续 EnhancedAccountsScreen 和 PluginScreen。保护旧钥匙串与经典入口，提交前检查 git status。
+
+## 2026-12-27 · 1.5.0 阶段一 · 基线和协议审计
+
+1. 从 1.4.1 测试 Build 130 起步，1.5.0 编号待 Actions。正式版仍是 1.3.0 Build 122。
+2. feature/ios-native-plugins-1.5.0 新建自 f5369f3（播放交付记录），与远程 fix/ios-playback-1.4.1 一致，较 build-130 的 14ee059 仅文档变化。新分支未推送，起点干净。
+3. SwiftUI 双模式，NativeClient 接 GoBridge，Keychain 凭证，AVQueuePlayer 在线播放。保留旧账号、资料库与逐字歌词。
+4. 仅在增强模式提供原生平台插件、账号卡片、授权、备份和兼容性检查。
+5. 已核对工作树、历史、GitHub、Coda 插件元数据与参考图，更新 AGENTS 规则和本记录，均待提交。
+6. 待开发、回归、真实模拟器截图及预发布。
+7. Raw 现场 HTTP 200，索引 13122 字节。原通用报错原因无法反推。第三方脚本权限与离线模板不同，不能直接执行。
+8. 上次 Actions 51958688377 成功。本阶段仅公开索引及包抽查，未运行新代码、模拟器、真机或账号授权。
+9. 当前目录为仓库根目录（git rev-parse --show-toplevel），独立工作树无。
+10. 从 ios/MusicDL/MusicPlugins.swift 和 MusicAccounts.swift 开始，禁止明文转移凭据、重置队列或覆盖 Latest。
+
 ## 2026-12-26 · 1.4.1 Build 130 · P0 在线播放稳定性测试版
 
 [测试预发布](https://github.com/yann359/Unora/releases/tag/build-130) · [自行签名 IPA](https://github.com/yann359/Unora/releases/download/build-130/Unora-v1.4.1-Build130.ipa) · [Actions](https://github.com/yann359/Unora/actions/runs/51958688377)

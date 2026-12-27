@@ -6,9 +6,54 @@ struct PluginOffer: Codable {
     let sha256: String?
 }
 
-private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+enum PluginCompatibility: String {
+    case supported = "已兼容", partial = "部分兼容", needsHost = "需要更新宿主"
+    case setup = "缺少授权配置", unsupported = "暂不支持", broken = "插件损坏"
+}
+
+enum PluginTransfer {
+    case index, package
+    var limit: Int { self == .index ? 1024 * 1024 : PluginArchive.sizeLimit }
+    var overflow: NativeError { .message(self == .index ? "索引超过 1 MB。" : "暂不支持超过 512 KB 的插件包。") }
+
+    func validate(_ status: Int, length: Int64) throws {
+        guard status == 200 else {
+            let reason: String
+            switch status {
+            case 300...399: reason = "重定向不安全或次数过多，请使用最终 HTTPS 直链"
+            case 401, 403: reason = "服务器拒绝访问，请使用无需登录的公开地址"
+            case 404: reason = "文件不存在，请核对分支和路径"
+            case 429: reason = "服务器限流，请稍后重试"
+            case 500...599: reason = "源服务器暂时不可用，请稍后重试"
+            default: reason = "未返回完整文件"
+            }
+            throw NativeError.message("HTTP \(status) · \(reason)。")
+        }
+        guard length <= limit else { throw overflow }
+    }
+
+    static func url(_ input: String) throws -> URL {
+        let address = input.components(separatedBy: .whitespacesAndNewlines).joined()
+        guard address.utf8.count <= 2048, let url = URL(string: address), url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(), host.contains("."), !host.hasSuffix(".local"),
+              !host.hasSuffix(".localhost"), host.last?.isLetter == true, !host.hasPrefix("0x"),
+              url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil else {
+            throw NativeError.message("请使用不含账号或参数的 HTTPS 直链。")
+        }
+        return url
+    }
+}
+
+private final class PluginRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let from = response.url?.host?.lowercased(), let address = request.url?.absoluteString,
+              let to = try? PluginTransfer.url(address).host?.lowercased(),
+              from == to || (from == "github.com" && to == "raw.githubusercontent.com"),
+              (task.taskDescription?.count ?? 0) < 3 else { completionHandler(nil); return }
+        task.taskDescription = (task.taskDescription ?? "") + "+"
+        completionHandler(request)
+    }
 }
 
 @MainActor final class MusicPlugins: ObservableObject {
@@ -83,37 +128,72 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         try save(next)
         installed[id] = nil
     }
-    func index(_ address: String, remove: Bool = false) async throws {
+    static let community = "https://raw.githubusercontent.com/GJY1026/coda-plugins/main/index.json"
+    static func parseIndex(_ data: Data) throws -> [PluginOffer] {
         struct Index: Decodable { let plugins: [PluginOffer] }
-        var list: [PluginOffer]?
-        if !remove {
-            let data = try await Self.download(address)
-            let entries = try JSONDecoder().decode(Index.self, from: data).plugins
-            guard entries.count <= 100, Set(entries.map(\.id)).count == entries.count else { throw NativeError.message("索引条目过多或重复。") }
-            list = entries
+        guard data.count <= PluginTransfer.index.limit else { throw PluginTransfer.index.overflow }
+        let decoder = JSONDecoder()
+        guard let entries = (try? decoder.decode(Index.self, from: data).plugins) ?? (try? decoder.decode([PluginOffer].self, from: data)) else {
+            throw NativeError.message("索引格式错误，请提供 JSON 插件列表，包含 id、name、version 和 url。")
         }
+        guard entries.count <= 100, Set(entries.map(\.id)).count == entries.count,
+              entries.allSatisfy({ !$0.id.isEmpty && $0.id.count <= 128 && !$0.name.isEmpty && $0.name.count <= 256 }) else {
+            throw NativeError.message("索引超过 100 项、标识重复或名称无效。")
+        }
+        return entries
+    }
+    func index(_ address: String, remove: Bool = false) async throws {
+        let key = try (remove ? address : PluginTransfer.url(address).absoluteString)
+        var list: [PluginOffer]?
+        if !remove { list = try Self.parseIndex(await Self.download(key, kind: .index)) }
+        try Task.checkCancellation()
         var next = registry
-        next.indexes[address] = list
+        next.indexes[key] = list
         try save(next)
     }
-    static func download(_ address: String) async throws -> Data {
-        guard let url = URL(string: address), url.scheme == "https", let host = url.host, host.contains("."),
-              url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil,
-              !host.hasSuffix(".local"), host.last?.isLetter == true else { throw NativeError.message("请使用不含账号或参数的 HTTPS 直链。") }
+    static func download(_ address: String, kind: PluginTransfer = .package) async throws -> Data {
+        let url = try PluginTransfer.url(address)
         let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil; config.urlCredentialStorage = nil
-        config.timeoutIntervalForResource = 15
-        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForResource = 20
+        let session = URLSession(configuration: config, delegate: PluginRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(from: url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200, response.expectedContentLength <= PluginArchive.sizeLimit else {
-            throw NativeError.message("下载失败，请检查直链和文件大小。")
-        }
+        guard let http = response as? HTTPURLResponse else { throw NativeError.message("插件源未返回 HTTP 响应。") }
+        try kind.validate(http.statusCode, length: response.expectedContentLength)
         var data = Data()
         for try await byte in bytes {
-            guard data.count < PluginArchive.sizeLimit else { throw PluginArchive.Failure.tooLarge }
+            guard data.count < kind.limit else { throw kind.overflow }
             data.append(byte)
         }
+        try Task.checkCancellation()
+        guard !data.isEmpty else { throw NativeError.message("服务器返回了空文件。") }
         return data
+    }
+}
+
+extension PluginOffer {
+    var issue: String? {
+        guard (try? PluginTransfer.url(url)) != nil else { return "下载地址不符合 HTTPS 要求" }
+        guard SemanticVersion(version) != nil else { return "版本格式无效" }
+        guard let sha256, sha256.utf8.count == 64, sha256.allSatisfy({ $0.isHexDigit }) else { return "索引缺少有效的 SHA-256" }
+        return nil
+    }
+}
+
+extension PluginCompatibility {
+    static func failure(_ error: Error) -> (Self, String) {
+        switch error {
+        case PluginManifest.Problem.hostTooOld, PluginManifest.Problem.format: return (.needsHost, error.localizedDescription)
+        case PluginManifest.Problem.unknownCapability, PluginManifest.Problem.unknownPermission, PluginArchive.Failure.unsupported:
+            return (.unsupported, error.localizedDescription)
+        case PluginArchive.Failure.tooLarge: return (.unsupported, "解包内容或文件超过 512 KB 安全限制")
+        case is NativeError:
+            let reason = error.localizedDescription
+            return (reason.contains("离线") ? .unsupported : .broken, reason)
+        default: return (.broken, "请检查 ZIP 结构、plugin.json、入口文件和包体完整性")
+        }
     }
 }

@@ -1,5 +1,12 @@
 # 更新记录
 
+## Unora 1.5.0 测试版
+
+- 增强模式按 GoBridge 实际能力注册内置平台，提供账号卡片、登录选择器、账号详情、授权验证与同设备加密备份。经典模式继续使用原界面。
+- 接入网易云、汽水、Bilibili 的资料查询，Spotify 按返回的产品字段展示套餐，Apple Music 单独显示目录资格。无会员证据时显示未知。
+- 社区索引与外部安装包分别限流和校验，区分 HTTP、格式、版本、权限与校验失败。第三方网络脚本不执行，内置平台随宿主更新。
+- 保留 1.4.1 Build 130 播放链路、Bundle ID 与最低系统要求。新增原生插件与播放中切换模式测试，真实授权受平台和签名条件限制。
+
 ## Unora 1.4.1 测试版
 
 2026-12-26 · Build 130 · [测试预发布](https://github.com/yann359/Unora/releases/tag/build-130) · [自行签名 IPA](https://github.com/yann359/Unora/releases/download/build-130/Unora-v1.4.1-Build130.ipa) · [构建和回归](https://github.com/yann359/Unora/actions/runs/51958688377)

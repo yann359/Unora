@@ -10,6 +10,10 @@ struct MusicAccountSummary: Equatable {
     var detail: String = "连接后将验证实际可访问能力。"
     var account: String? = nil
     var avatar: URL? = nil
+    var userID: String? = nil
+    var membership: String? = nil
+    var validUntil: Date? = nil
+    var catalogAccess: Bool? = nil
 }
 
 struct NativeAppleAccess {
@@ -171,7 +175,8 @@ final class MusicAccounts: ObservableObject {
             let issued = try await oauth.exchange(code: code, pkce: pkce, config: config)
             let profile = try await oauth.profile(tokens: issued)
             let report = try await oauth.accessReport(issued)
-            guard generation == expected, !Task.isCancelled else { return }
+            guard generation == expected else { return }
+            try Task.checkCancellation()
             try storage.write(issued)
             defaults.set(false, forKey: "account.spotify.requiresReauth")
             tokens = issued
@@ -278,7 +283,8 @@ final class MusicAccounts: ObservableObject {
     private func connectedSpotify(_ profile: SpotifyProfile, report: String) -> MusicAccountSummary {
         MusicAccountSummary(connection: .connected, detail: "账号已验证。" + report,
             account: profile.displayName?.isEmpty == false ? profile.displayName : profile.id,
-            avatar: profile.images?.first?.url.flatMap { $0.scheme == "https" ? $0 : nil })
+            avatar: profile.images?.first?.url.flatMap { $0.scheme == "https" ? $0 : nil },
+            userID: profile.id, membership: profile.product.flatMap { ["premium":"Premium", "free":"免费账号", "open":"免费账号"][$0] })
     }
     private func spotifyFailure(_ error: Error) async {
         let failure = error as? MusicAccountError ?? (error is CancellationError ? .cancelled : .service)
@@ -299,6 +305,10 @@ final class MusicAccounts: ObservableObject {
         summaries["apple-system"] = MusicAccountSummary(connection: .authorizing, detail: "请在系统弹窗中允许访问 Apple Music。此项与浏览器授权分别验证。")
         _ = await nativeApple.authorize()
         guard expected == appleGeneration else { return }
+        if Task.isCancelled {
+            summaries["apple-system"] = MusicAccountSummary(connection: .unverified, detail: "连接已中止，请重新验证。")
+            return
+        }
         await refreshAppleSystem()
     }
     func refreshApple() async {
@@ -330,7 +340,7 @@ final class MusicAccounts: ObservableObject {
             summaries["apple-system"] = MusicAccountSummary(connection: .connected,
                 detail: "MusicKit 已验证（\(storefront["id"].stringValue.uppercased())）。个人歌单可读取。" +
                     (songsVerified ? "资料库歌曲可读取，收藏列表未单独验证。" : "资料库歌曲和收藏待验证。") +
-                    (subscription.map { $0 ? "具有目录播放资格，可从歌曲菜单使用系统音乐播放。" : "当前无完整目录播放资格。" } ?? "订阅状态待验证。"))
+                    (subscription.map { $0 ? "具有目录播放资格，可从歌曲菜单使用系统音乐播放。" : "当前无完整目录播放资格。" } ?? "订阅状态待验证。"), catalogAccess: subscription)
         } catch {
             guard expected == appleGeneration else { return }
             let ns = error as NSError

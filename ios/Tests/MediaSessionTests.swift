@@ -227,6 +227,30 @@ final class MediaSessionTests: XCTestCase {
         XCTAssertTrue(engine.nowPlayingSession === session)
     }
 
+    func testSwitchModeKeepsAudibleItemPositionAndExplicitPause() async throws {
+        let engine = try engine()
+        defer { engine.shutdown() }
+        let model = AppModel(audio: engine)
+        model.client.loadOfflinePreview()
+        try await queue(engine)
+        try await waitFor("audio clock") { engine.player.currentTime().seconds > 0.1 }
+        let item = try XCTUnwrap(engine.player.currentItem)
+        let position = engine.player.currentTime().seconds
+        let songs = engine.songs
+        for _ in 0..<4 {
+            model.client.switchService(.enhanced)
+            model.client.switchService(.classic)
+        }
+        XCTAssertTrue(engine.player.currentItem === item)
+        XCTAssertEqual(engine.songs, songs)
+        XCTAssertGreaterThanOrEqual(engine.player.currentTime().seconds, position - 0.05)
+        engine.pause()
+        model.client.switchService(.enhanced)
+        model.client.switchService(.classic)
+        XCTAssertEqual(engine.player.rate, 0)
+        XCTAssertTrue(engine.player.currentItem === item)
+    }
+
     func testForegroundPreservesNavigationAndPausedAudio() async throws {
         let engine = try engine(); defer { engine.shutdown() }
         try await queue(engine)

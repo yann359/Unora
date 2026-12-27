@@ -78,6 +78,8 @@ struct NativeSource: Decodable, Identifiable, Hashable {
     let recommend: Bool
     let toplist: Bool
     let category: Bool
+    var playback = true
+    var lyrics = true
     let configured: Bool
     let qrLogin: Bool
     let userPlaylists: Bool
@@ -86,7 +88,7 @@ struct NativeSource: Decodable, Identifiable, Hashable {
         self.recommend = recommend; self.toplist = toplist; self.qrLogin = qrLogin; self.userPlaylists = userPlaylists
         self.category = category; self.configured = configured
     }
-    private enum CodingKeys: String, CodingKey { case id, name, search, album, playlist, recommend, toplist, category, configured; case qrLogin = "qr_login", userPlaylists = "user_playlists" }
+    private enum CodingKeys: String, CodingKey { case id, name, search, album, playlist, recommend, toplist, category, configured, playback, lyrics; case qrLogin = "qr_login", userPlaylists = "user_playlists" }
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? box.decode(String.self, forKey: .id)) ?? ""
@@ -97,6 +99,8 @@ struct NativeSource: Decodable, Identifiable, Hashable {
         recommend = (try? box.decode(Bool.self, forKey: .recommend)) ?? false
         toplist = (try? box.decode(Bool.self, forKey: .toplist)) ?? false
         category = (try? box.decode(Bool.self, forKey: .category)) ?? false
+        playback = (try? box.decode(Bool.self, forKey: .playback)) ?? true
+        lyrics = (try? box.decode(Bool.self, forKey: .lyrics)) ?? true
         configured = (try? box.decode(Bool.self, forKey: .configured)) ?? false
         qrLogin = (try? box.decode(Bool.self, forKey: .qrLogin)) ?? false
         userPlaylists = (try? box.decode(Bool.self, forKey: .userPlaylists)) ?? false
@@ -272,6 +276,8 @@ final class NativeClient: ObservableObject {
     @Published private(set) var discoveryFailures: [String: String] = [:]
     @Published private(set) var discoveryLoading = false
     lazy var plugins = MusicPlugins()
+    @Published var platformProfiles: [String: MusicAccountSummary] = [:]
+    private(set) var modeEpoch = 0
     var activePlugins: [OfflinePlugin] { mode == .enhanced ? plugins.enabled : [] }
     @Published private(set) var mode: MusicServiceMode = .classic
     @Published private(set) var serviceRevision = 0
@@ -290,6 +296,8 @@ final class NativeClient: ObservableObject {
             serviceIssue = "没有可用的搜索平台，已保留原模式。"
             return
         }
+        modeEpoch += 1
+        platformProfiles.removeAll()
         mode = next
         preferences?.set(next.rawValue, forKey: "music.service.mode")
         resetService()
@@ -335,7 +343,7 @@ final class NativeClient: ObservableObject {
         var request = song
         let service = provider
         if mode == .enhanced {
-            request.allowedSources = sources.map(\.id).filter { service.permits($0) }
+            request.allowedSources = platformPlugins.filter { $0.source.playback && service.permits($0.id) }.map(\.id)
         }
         var result = try await service.resolve(request, fallback: fallback)
         guard service.permits(result.source) else { throw PlaybackFault(.unavailable) }
@@ -480,10 +488,10 @@ final class NativeClient: ObservableObject {
         try Task.checkCancellation()
         // Matching alternatives only reads the original song's metadata. An
         // expired original account must not prevent searching other platforms.
-        let routed = ["search", "recommend", "toplists", "detail", "categories", "category_playlists", "lyric", "user_playlists", "switch_source", "switch_source.candidates", "switch_source.validate"].contains(action)
+        let routed = action == "accounts.profile" || ["search", "recommend", "toplists", "detail", "categories", "category_playlists", "lyric", "user_playlists", "switch_source", "switch_source.candidates", "switch_source.validate"].contains(action)
         let revision = serviceRevision
         var params = params
-        if routed && mode == .enhanced {
+        if routed && mode == .enhanced && action != "accounts.profile" {
             if action == "switch_source.candidates" || (action == "search" && params["sources"]?.arrayValue.isEmpty != false) {
                 let allowed = sources.filter { $0.search && provider.permits($0.id) }.map { JSONValue.string($0.id) }
                 guard !allowed.isEmpty else { throw NativeError.message("暂无启用的搜索平台。") }
@@ -610,7 +618,8 @@ final class NativeClient: ObservableObject {
     /// All real capabilities, with local music kept outside online account settings.
     var searchSources: [NativeSource] {
         var seen: Set<String> = ["local"]
-        let online = sources.filter { provider.permits($0.id) && $0.search && !$0.id.isEmpty && seen.insert($0.id).inserted }
+        let registered = mode == .enhanced ? platformPlugins.map(\.source) : sources
+        let online = registered.filter { provider.permits($0.id) && $0.search && !$0.id.isEmpty && seen.insert($0.id).inserted }
         let catalogs = activePlugins.map { NativeSource(id: $0.sourceID, name: $0.manifest.name.localized, album: false, playlist: false) }
         return online + catalogs + [NativeSource(id: "local", name: "本地音乐", album: false)]
     }
@@ -907,14 +916,14 @@ final class NativeClient: ObservableObject {
         let values: [String: String]
         if usesNativeTransport { values = try await GoBridge.accountSessions() }
         else { values = try await request("cookies.get").decoded([String: String].self) }
-        if values != cookies { resetService() }
+        if values != cookies { platformProfiles = platformProfiles.filter { values[$0.key] == cookies[$0.key] }; resetService() }
         cookies = values
         if usesNativeTransport { MusicAccounts.shared.updateLegacyCredentials(values) }
     }
     func saveCookies(_ values: [String: String]) async throws {
         if usesNativeTransport {
             let saved = try await GoBridge.accountSessions(changes: values)
-            if saved != cookies { resetService() }
+            if saved != cookies { platformProfiles = platformProfiles.filter { saved[$0.key] == cookies[$0.key] }; resetService() }
             cookies = saved
             MusicAccounts.shared.updateLegacyCredentials(saved)
             return
