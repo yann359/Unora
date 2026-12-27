@@ -5,6 +5,11 @@ import XCTest
     func testIndexProtocolLimitsAndCompatibility() async throws {
         let clean = try PluginTransfer.url(" \nhttps://raw.githubusercontent.com/GJY1026/coda-plugins/\r\nmain/index.json \n")
         XCTAssertEqual(clean.absoluteString, MusicPlugins.community)
+        XCTAssertEqual(PluginTransfer.index.contentsRequest(for: clean)?.url?.host, "api.github.com")
+        XCTAssertNil(PluginTransfer.package.contentsRequest(for: clean))
+        XCTAssertNil(PluginTransfer.index.contentsRequest(for: try PluginTransfer.url("https://example.org/index.json")))
+        let packageURL = try PluginTransfer.url("https://raw.githubusercontent.com/GJY1026/coda-plugins/main/plugins/netease.codaplugin")
+        XCTAssertEqual(PluginTransfer.package.contentsRequest(for: packageURL)?.url?.lastPathComponent, "netease.codaplugin")
         for value in ["http://example.org/plugin", "https://user@example.org/plugin", "https://localhost/a", "https://127.0.0.1/a", "https://example.org/a?key=x"] {
             XCTAssertThrowsError(try PluginTransfer.url(value))
         }
@@ -23,6 +28,25 @@ import XCTest
         XCTAssertEqual(PluginCompatibility.failure(PluginManifest.Problem.hostTooOld(">=8")).0, .needsHost)
         XCTAssertEqual(PluginCompatibility.failure(PluginManifest.Problem.unknownCapability("auth@1")).0, .unsupported)
         XCTAssertEqual(PluginCompatibility.failure(PluginArchive.Failure.notZip).0, .broken)
+    }
+
+    func testCommunityIndexOnSimulator() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let plugins = MusicPlugins(file: file)
+        do { try await plugins.index("  " + MusicPlugins.community + "\n") }
+        catch is URLError { throw XCTSkip("Public GitHub endpoint unavailable from simulator") }
+        catch let error as NativeError where error.localizedDescription.hasPrefix("HTTP ") {
+            throw XCTSkip(error.localizedDescription)
+        }
+        let offers = try XCTUnwrap(MusicPlugins(file: file).registry.indexes[MusicPlugins.community])
+        XCTAssertFalse(offers.isEmpty)
+        XCTAssertTrue(plugins.enabled.isEmpty)
+        if let candidate = offers.first(where: { $0.id == "netease" }) {
+            XCTAssertNil(candidate.issue)
+        }
+        try await plugins.index(MusicPlugins.community, remove: true)
+        XCTAssertTrue(plugins.registry.indexes.isEmpty)
     }
 
     func testRegistryOnlyInEnhancedAndNoAccountByEnabling() async throws {
@@ -65,5 +89,15 @@ import XCTest
         XCTAssertNotEqual(first.legacy.account, third.legacy.account)
         XCTAssertNotEqual(first.legacy.service, first.spotify.service)
         XCTAssertNotEqual(AccountSlot.index(first.platform).account, AccountSlot.index(third.platform).account)
+        defer { try? first.legacy.remove(); try? second.legacy.remove(); try? third.legacy.remove() }
+        do { try first.legacy.write("fixture-A") }
+        catch { throw XCTSkip("No keychain entitlement in this unsigned simulator test host") }
+        try second.legacy.write("fixture-B")
+        try third.legacy.write("fixture-C")
+        XCTAssertEqual(try first.legacy.read(), "fixture-A")
+        try first.legacy.remove()
+        XCTAssertNil(try first.legacy.read())
+        XCTAssertEqual(try second.legacy.read(), "fixture-B")
+        XCTAssertEqual(try third.legacy.read(), "fixture-C")
     }
 }

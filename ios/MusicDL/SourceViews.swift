@@ -13,7 +13,7 @@ struct SourceBrowserScreen: View {
                         : AnyLayout(HStackLayout(spacing: 8))
                     layout {
                         Text(source.name).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                        AccountStatusLabel(summary: accounts.summary(source.id), pendingConfiguration: source.id == "spotify" && !accounts.spotifyConfigured)
+                        AccountStatusLabel(summary: client.platformProfiles[source.id] ?? accounts.summary(source.id), pendingConfiguration: source.id == "spotify" && !accounts.spotifyConfigured)
                     }
                     Text(source.capabilityDescription).font(.caption).foregroundStyle(.secondary)
                 }.padding(.vertical, 6)
@@ -53,7 +53,10 @@ struct PlatformScreen: View {
     var body: some View {
         List {
             Section {
-                NavigationLink("账号与连接状态") { AccountDetailScreen(source: source) }
+                NavigationLink("账号与连接状态") {
+                    if let plugin = client.platformPlugins.first(where: { $0.id == source.id }) { EnhancedAccountDetail(plugin: plugin) }
+                    else { AccountDetailScreen(source: source) }
+                }
                 if source.search && !client.isOfflinePreview {
                     Button(checking ? "正在检查搜索接口…" : "检查搜索连接") {
                         Task { checking = true; await client.checkSearchHealth(source.id); checking = false }
@@ -79,7 +82,12 @@ struct PlatformScreen: View {
         var errors: [String] = []
         await withTaskGroup(of: PlatformPart.self) { group in
             if source.recommend { group.addTask {
-                do { return .recommendations(try await client.recommendations(sources: [source.id])) }
+                do {
+                    if let plugin = await client.platformPlugins.first(where: { $0.id == source.id }) {
+                        return .recommendations(try await plugin.recommendations(in: client))
+                    }
+                    return .recommendations(try await client.recommendations(sources: [source.id]))
+                }
                 catch { return .failure(error.localizedDescription) }
             } }
             if source.toplist { group.addTask {
@@ -128,7 +136,7 @@ struct UserPlaylistsScreen: View {
                 } else {
                     List {
                         Text(accounts.summary("apple").detail)
-                        NavigationLink("连接 Apple Music") { AccountDetailScreen(source: apple) }
+                        NavigationLink("连接 Apple Music") { if client.mode == .enhanced { EnhancedAccountsScreen() } else { AccountDetailScreen(source: apple) } }
                     }
                 }
             } else {
@@ -156,7 +164,12 @@ struct UserPlaylistsScreen: View {
         if !more { values = []; page = 1 }
         defer { if loadGeneration == token { loading = false } }
         do {
-            let next = try await client.userPlaylists(source: expected, page: requested)
+            let next: [NativeCollection]
+            if let plugin = client.platformPlugins.first(where: { $0.id == expected }) {
+                next = try await plugin.playlists(page: requested, in: client)
+            } else {
+                next = try await client.userPlaylists(source: expected, page: requested)
+            }
             guard source == expected, loadGeneration == token, !Task.isCancelled else { return }
             if !more { values = next } else { let existing = Set(values.map(\.key)); values += next.filter { !existing.contains($0.key) } }
             page = requested // a failed page remains retryable

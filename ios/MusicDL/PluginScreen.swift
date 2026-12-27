@@ -23,13 +23,30 @@ struct PluginScreen: View {
                 if busy { ProgressView() }
             } header: { Text("服务诊断") }
             Section {
-                Button("添加 Coda 社区索引") { run { try await plugins.index(MusicPlugins.community) } }
+                Button("添加 Coda 社区索引") { run { try await plugins.index(MusicPlugins.community); reports.removeAll() } }
                 Button("从文件导入 .codaplugin") { importing = true }
                 TextField("HTTPS 直链", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                Button("添加插件源 · index.json") { run { try await plugins.index(address); address = "" } }.disabled(address.isEmpty)
+                Button("添加插件源 · index.json") { run { try await plugins.index(address); reports.removeAll(); address = "" } }.disabled(address.isEmpty)
                 Button("从网址检查安装包") { download(address) }.disabled(address.isEmpty)
             } footer: {
                 Text("索引上限 1 MB，可浏览第三方目录。外部安装限 512 KB 离线模板。不会执行任意脚本，也不会向插件提供网络、文件或账号权限。")
+            }
+            ForEach(plugins.registry.indexes.keys.sorted(), id: \.self) { url in
+                Section {
+                    DisclosureGroup(url == MusicPlugins.community ? "Coda 社区 · \(plugins.registry.indexes[url]?.count ?? 0) 个插件" : url) {
+                        Button("检查更新") { run { try await plugins.index(url); reports.removeAll() } }
+                        ForEach(plugins.registry.indexes[url] ?? [], id: \.id) { offer in
+                            Button { download(offer.url, offer) } label: {
+                                VStack(alignment: .leading) {
+                                    Text("\(offer.name) · \(offer.version)")
+                                    Text(reports[offer.url + (offer.sha256 ?? "")] ?? offer.issue.map { "插件损坏 · " + $0 } ?? "索引可读 · 点按验证安装包")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    Button("移除插件源", role: .destructive) { run { try await plugins.index(url, remove: true) } }
+                }
             }
             Section {
                 ForEach(client.platformPlugins) { plugin in
@@ -37,21 +54,6 @@ struct PluginScreen: View {
                 }
             } header: { Text("原生平台插件") } footer: {
                 Text("随 Unora 更新与回退。关闭平台不退出账号。")
-            }
-            ForEach(plugins.registry.indexes.keys.sorted(), id: \.self) { url in
-                Section(url) {
-                    Button("检查更新") { run { try await plugins.index(url) } }
-                    ForEach(plugins.registry.indexes[url] ?? [], id: \.id) { offer in
-                        Button { download(offer.url, offer) } label: {
-                            VStack(alignment: .leading) {
-                                Text("\(offer.name) · \(offer.version)")
-                                Text(reports[offer.url + offer.version] ?? offer.issue.map { "插件损坏 · " + $0 } ?? "索引可读 · 点按验证安装包")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    Button("移除插件源", role: .destructive) { run { try await plugins.index(url, remove: true) } }
-                }
             }
             Section("已安装插件") {
                 if plugins.registry.slots.isEmpty { Text("尚未安装").foregroundStyle(.secondary) }
@@ -127,7 +129,7 @@ struct PluginScreen: View {
     }
     private func download(_ url: String, _ offer: PluginOffer? = nil) {
         run {
-            let key = url + (offer?.version ?? "")
+            let key = url + (offer?.sha256 ?? "")
             if let issue = offer?.issue { problem = "插件损坏 · " + issue; return }
             let data = try await MusicPlugins.download(url)
             try Task.checkCancellation()

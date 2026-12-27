@@ -240,6 +240,7 @@ private struct AuthorizationFlow: View {
     @State private var attempt = 0
     @State private var started = false
     @State private var working = false
+    @State private var webTask: Task<Void, Never>?
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -261,7 +262,10 @@ private struct AuthorizationFlow: View {
                             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                         }
                         if AppleMusicBrowser.validOrigin(accounts.appleBrowser.origin) {
-                            Button("改用浏览器授权") { Task { await accounts.reauthorizeAppleBrowser() } }
+                            Button("改用浏览器授权") {
+                                webTask?.cancel()
+                                webTask = Task { await accounts.reauthorizeAppleBrowser() }
+                            }.disabled(working || accounts.appleBrowser.hasPending)
                         }
                     }
                     NavigationLink("高级设置") { AccountDetailScreen(source: plugin.source) }
@@ -273,7 +277,7 @@ private struct AuthorizationFlow: View {
                 started = true
                 working = true
                 defer { working = false }
-                if plugin.login == .apple { await accounts.connectApple() }
+                if plugin.login == .apple { await accounts.connectEnhancedApple() }
                 else if plugin.login == .spotify && accounts.spotifyConfigured { await accounts.connectSpotify() }
             }
             .onChange(of: phase) { _, value in
@@ -282,13 +286,17 @@ private struct AuthorizationFlow: View {
                 }
             }
             .onDisappear {
+                webTask?.cancel()
                 if plugin.login == .spotify && working { accounts.cancelSpotify() }
+                if plugin.login == .apple && accounts.appleBrowser.hasPending {
+                    Task { await accounts.appleBrowser.cancel() }
+                }
             }
         }
     }
 }
 
-private struct EnhancedAccountDetail: View {
+struct EnhancedAccountDetail: View {
     let plugin: NativePlatformPlugin
     @EnvironmentObject private var client: NativeClient
     @EnvironmentObject private var accounts: MusicAccounts

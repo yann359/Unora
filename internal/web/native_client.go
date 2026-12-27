@@ -135,7 +135,7 @@ func nativeSourceCatalog() map[string]interface{} {
 			"recommend":      source != "spotify" && nativeMembership(source, core.GetRecommendSourceNames()),
 			"category":       source != "spotify" && nativeMembership(source, core.GetPlaylistCategorySourceNames()),
 			"qr_login":       nativeMembership(source, coreQRLoginSources()),
-			"lyrics":         core.GetLyricFunc(source) != nil,
+			"lyrics":         source != "spotify" && core.GetLyricFunc(source) != nil,
 			"playback":       core.GetDownloadFunc(source) != nil,
 			"user_playlists": nativeMembership(source, core.GetUserPlaylistSourceNames()),
 			"configured":     legacyAccountSource(source) && core.CM.Get(source) != "",

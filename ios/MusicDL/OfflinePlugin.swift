@@ -46,6 +46,7 @@ struct OfflinePlugin {
         var files: [String: Data] = [:]
         var total = 0
         let entries = try PluginArchive.centralDirectory(archive)
+        if entries.contains(where: { $0.size > PluginArchive.sizeLimit }) { throw PluginArchive.Failure.tooLarge }
         let root = entries.contains { $0.name == "plugin.json" }
         var folder: String?
         for entry in entries {

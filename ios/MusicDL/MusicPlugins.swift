@@ -32,9 +32,27 @@ enum PluginTransfer {
         guard length <= limit else { throw overflow }
     }
 
+    // Same repository, ref and path only. No credentials, mirrors, or retry on
+    // authorization errors, redirect violations, bad hashes or excessive size.
+    func contentsRequest(for url: URL) -> URLRequest? {
+        let base = "https://raw.githubusercontent.com/GJY1026/coda-plugins/main/"
+        guard url.absoluteString.hasPrefix(base) else { return nil }
+        let path = String(url.absoluteString.dropFirst(base.count))
+        if self == .index {
+            guard path == "index.json" else { return nil }
+        } else {
+            guard path.range(of: #"^plugins/[a-z0-9-]{1,64}\.codaplugin$"#, options: .regularExpression) != nil else { return nil }
+        }
+        guard let endpoint = URL(string: "https://api.github.com/repos/GJY1026/coda-plugins/contents/" + path + "?ref=main") else { return nil }
+        var request = URLRequest(url: endpoint)
+        request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
+        return request
+    }
+
     static func url(_ input: String) throws -> URL {
-        let address = input.components(separatedBy: .whitespacesAndNewlines).joined()
-        guard address.utf8.count <= 2048, let url = URL(string: address), url.scheme?.lowercased() == "https",
+        let address = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.joined()
+        guard !address.contains(where: { $0.isWhitespace }), address.utf8.count <= 2048, let url = URL(string: address), url.scheme?.lowercased() == "https",
               let host = url.host?.lowercased(), host.contains("."), !host.hasSuffix(".local"),
               !host.hasSuffix(".localhost"), host.last?.isLetter == true, !host.hasPrefix("0x"),
               url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil else {
@@ -143,7 +161,8 @@ private final class PluginRedirect: NSObject, URLSessionTaskDelegate {
         return entries
     }
     func index(_ address: String, remove: Bool = false) async throws {
-        let key = try (remove ? address : PluginTransfer.url(address).absoluteString)
+        var key = address
+        if !remove { key = try PluginTransfer.url(address).absoluteString }
         var list: [PluginOffer]?
         if !remove { list = try Self.parseIndex(await Self.download(key, kind: .index)) }
         try Task.checkCancellation()
@@ -160,8 +179,22 @@ private final class PluginRedirect: NSObject, URLSessionTaskDelegate {
         config.timeoutIntervalForResource = 20
         let session = URLSession(configuration: config, delegate: PluginRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        let (bytes, response) = try await session.bytes(from: url)
+        let fallback = kind.contentsRequest(for: url)
+        do {
+            return try await receive(URLRequest(url: url), in: session, kind: kind, allowRetry: fallback != nil)
+        } catch {
+            try Task.checkCancellation()
+            let retryable = (error as? URLError).map { [.timedOut, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains($0.code) } ?? false
+            guard let fallback, retryable || error is TemporaryRawFailure else { throw error }
+            return try await receive(fallback, in: session, kind: kind, allowRetry: false)
+        }
+    }
+
+    private struct TemporaryRawFailure: Error {}
+    private static func receive(_ request: URLRequest, in session: URLSession, kind: PluginTransfer, allowRetry: Bool) async throws -> Data {
+        let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw NativeError.message("插件源未返回 HTTP 响应。") }
+        if allowRetry && (500...599).contains(http.statusCode) { throw TemporaryRawFailure() }
         try kind.validate(http.statusCode, length: response.expectedContentLength)
         var data = Data()
         for try await byte in bytes {

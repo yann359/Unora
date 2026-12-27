@@ -186,7 +186,9 @@ final class MusicAccounts: ObservableObject {
         } catch {
             guard generation == expected else { return }
             if prior.connection == .connected, tokens == previousTokens {
-                summaries["spotify"] = MusicAccountSummary(connection: .connected, detail: "本次重新授权未完成，仍使用上次验证的账号。", account: prior.account)
+                var original = prior
+                original.detail = "本次重新授权未完成，仍使用上次验证的账号。" + prior.detail
+                summaries["spotify"] = original
             } else { await spotifyFailure(error) }
         }
     }
@@ -293,6 +295,16 @@ final class MusicAccounts: ObservableObject {
             tokens = nil; try? await installSession("", Date(timeIntervalSince1970: 0))
         }
         summaries["spotify"] = MusicAccountSummary(connection: failure == .expired ? .expired : failure == .cancelled || failure == .denied ? .disconnected : .unavailable, detail: failure.localizedDescription)
+    }
+
+    // An enhanced tap can race the foreground restore. Join its check
+    // before requesting system permission, rather than dropping the tap.
+    func connectEnhancedApple() async {
+        while appleChecking {
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+        }
+        guard !Task.isCancelled else { return }
+        await connectApple()
     }
 
     /// The native path relies on MusicKit token management for the signed App ID.

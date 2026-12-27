@@ -99,6 +99,11 @@ enum PluginArchive {
         }
         let nameLength = Int(UInt16(bytes[start + 26]) | UInt16(bytes[start + 27]) << 8)
         let extraLength = Int(UInt16(bytes[start + 28]) | UInt16(bytes[start + 29]) << 8)
+        let localName = entry.localOffset + 30
+        guard localName + nameLength <= data.count, entry.name.utf8.elementsEqual(bytes[(data.startIndex + localName)..<(data.startIndex + localName + nameLength)]),
+              bytes[start + 6] & 1 == 0, (UInt16(bytes[start + 8]) | (UInt16(bytes[start + 9]) << 8)) == entry.method else {
+            throw Failure.corrupt("local header mismatch")
+        }
         let body = entry.localOffset + 30 + nameLength + extraLength
         guard body + entry.compressedSize <= data.count else { throw Failure.corrupt(entry.name) }
         let raw = data.subdata(in: (data.startIndex + body)..<(data.startIndex + body + entry.compressedSize))
