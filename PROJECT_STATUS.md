@@ -1,5 +1,46 @@
 # Unora 开发交接
 
+## 2026-12-27 · Unora 1.5.0 Build 133 · 原生插件与增强账号测试版
+
+[测试预发布](https://github.com/yann359/Unora/releases/tag/build-133) · [自行签名 IPA](https://github.com/yann359/Unora/releases/download/build-133/Unora-v1.5.0-Build133.ipa) · [Actions](https://github.com/yann359/Unora/actions/runs/52035654125) · [功能与权限矩阵](docs/music-account-connection-matrix.md)
+
+1. **版本和 Build**　1.5.0 Build 133，标签 build-133。保留 1.4.1 Build 130 及历史包，正式 Latest 仍是 ios-v1.3.0 Build 122。
+2. **Git**　feature/ios-native-plugins-1.5.0，记录时 HEAD 与远程为 fcb982a（主动播放、卡片与钥匙串回归），完整构建提交 fcb982abc0f9b814981fd838f5c36a79fb430947。此次交接与 CHANGELOG 待文档提交，后续 git log -1 核实。未合并主线。
+3. **架构**　SwiftUI 双模式，原生服务从 GoBridge 返回真实能力，经 NativePlatformPlugin、NativeClient 和 MusicAccounts 调度。凭据保存在设备专属 Keychain，离线插件无凭据权限。保留原账号与资料库、AVQueuePlayer、Build 130 恢复链和逐字歌词。
+4. **目标**　增强模式的原生平台、独立账号界面与授权、可信索引及安装流程。经典模式保留原有入口与行为。
+5. **已交付**　13 个既有平台按能力注册，账号卡片、登录 Sheet、资料和会员按证据展示、同设备授权副本、切换、停用、服务健康检测、公开索引及按需包体校验。特定 Raw 临时传输错误可经同仓库 Contents 重试一次。内置插件随宿主，离线目录可单独升级回退。增强账号页上滑可到四个操作入口。
+6. **待办**　逐平台真机扫码与 App 回跳、系统及网页授权、真实会员、账号切换和后台播放验收。检查深色、大字号和动画。Apple 不复制账号，跨设备备份未提供。
+7. **已知边界**　包内 Spotify 应用标识和 Apple 网页中转地址为空。MusicKit 需匹配签名和权限。QQ、酷我未开放新登录，YouTube Music 未接入。酷狗歌单可读不代表身份已验证。外部 Coda 网络脚本不可执行；未确认整体移植许可。平台收藏不做双向写入。
+8. **验证**　Go 四包测试和 vet、Node 6 项、验包脚本 7 项通过。Xcode 26.6、iPhone 17 Pro Max 模拟器 128 项 XCTest、4 项 UI 测试均通过，零跳过。覆盖真实索引增删、离线模板生命周期、设备钥匙串测试值隔离、扫码超时与取消判断、受控 OAuth、经典账号入口、合成音频播放中切换及暂停、播放恢复与歌词。四个扫码平台仅实测公开登录码创建，未使用真人账号。七个附件摘要通过，405 个源码文件一致。匿名回读 IPA 14,981,276 字节，arm64、iOS 18.0、后台 audio、com.guohuiyuan.musicdl.nativedesign、未签名、版本及提交一致，SHA-256 为 7bfefc07107622ebc04ec47de845cff55a3fb1b8801ccd40adc2418bfaa8c383。
+9. **位置**　当前工作目录为 git rev-parse --show-toplevel 所示仓库根目录。git worktree list 仅当前分支，独立工作树无。包在 ../outputs/unora/52035654125/，四张原图在其 review/ 子目录。其他设备请从 Release 和 Actions 获取。
+10. **续接**　先对照 git status -sb、git log -3 --oneline、git rev-parse build-133，确认交接后的提交。按 docs/music-account-connection-matrix.md 检查真实授权，签名须保留 Bundle ID 与访问组。勿删除已有数据、覆盖正式包或把模拟结果当成真机成功。
+
+## 2026-12-27 · 1.5.0 阶段九 · 模拟器验收通过
+
+1. 1.5.0 Build 133，正式 Latest 1.3.0 Build 122。
+2. feature/ios-native-plugins-1.5.0，远程构建 fcb982a，当前仅进度文档未提交。
+3. SwiftUI 真实启动 → 账号、平台、设备专属钥匙串 → GoBridge，AVQueuePlayer 继续播放。
+4. 复核 132 失败和跳过项，检查四张截图。
+5. Xcode 26.6、iPhone 17 Pro Max 模拟器。切换后同一播放项继续推进、手动暂停保持，按账号和平台隔离的测试钥匙串写读与删除通过。查看了未登录状态的四张截图，无私人信息。
+6. 待预发布与匿名下载验证。
+7. 无真人授权。相册识别、官方 App 接管、会员显示、跨账号重授权、真机锁屏、深色和辅助字号仍需实测。
+8. [Actions](https://github.com/yann359/Unora/actions/runs/52035654125) 128 原生 + 4 UI 通过，零失败零跳过。真实索引持久化、离线插件更新回退、扫码时效、经典入口、歌词与播放恢复通过。OAuth 采用受控测试，公开二维码见阶段五。
+9. 仓库根目录，独立工作树无。四张原图在 ../outputs/unora/52035654125/review/。
+10. 以 fcb982a 为目标提交创建 build-133 预发布，附七个文件并检查各自的摘要，禁止设为 Latest。
+
+## 2026-12-27 · 1.5.0 阶段八 · Build 133 原生编译
+
+1. 1.5.0 测试 Build 133，正式版 1.3.0 Build 122。
+2. feature/ios-native-plugins-1.5.0，fcb982a（主动播放、卡片与钥匙串测试）已推送。只有本交接待提交。
+3. 13 个现有平台、原生增强账号界面及受限插件目录，保留 130 播放链路。
+4. 验证修正后的构建，等待模拟器。
+5. 设备包逐项核验完成，[构建 133](https://github.com/yann359/Unora/actions/runs/52035654125)。405 个源码文件均与构建提交一致。
+6. 待查 XCTest、UI 报告及截图后决定发布。
+7. Spotify 和 Apple 网页中转未预配置。真机授权未测。
+8. arm64、iOS 18.0、后台 audio、无签名、原包名与 1.5.0/133 匹配。14,981,276 字节。SHA-256 为 7bfefc07107622ebc04ec47de845cff55a3fb1b8801ccd40adc2418bfaa8c383。公开扫码结果见阶段五。
+9. 当前目录仓库根目录，独立工作树无。产物位于 ../outputs/unora/52035654125/。
+10. 从 52035654125 日志检查每项测试及跳过理由。保持正式 Latest 和历史包原状。
+
 ## 2026-12-27 · 1.5.0 阶段七 · 修正模拟器用例
 
 1. Build 132 未发布，下一次为 133，正式版仍 1.3.0 Build 122。

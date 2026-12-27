@@ -1,10 +1,15 @@
 # 更新记录
 
-## Unora 1.5.0 测试版
+## Unora 1.5.0 Build 133 测试版 · 2026-12-27
+
+[测试预发布](https://github.com/yann359/Unora/releases/tag/build-133) · [IPA](https://github.com/yann359/Unora/releases/download/build-133/Unora-v1.5.0-Build133.ipa) · [原生测试](https://github.com/yann359/Unora/actions/runs/52035654125) · [平台支持矩阵](docs/music-account-connection-matrix.md)
+
+- 构建 fcb982a，Xcode 26.6 模拟器通过 128 项原生、4 项 UI 测试，无跳过。真实 GitHub 社区索引增删及设备钥匙串隔离用例通过。网易云、酷狗、汽水和 Bilibili 公开二维码创建可用，未进行真机授权。
+- iOS 18.0 及以上，arm64，自行签名。已核对公开下载的 SHA-256 为 7bfefc07107622ebc04ec47de845cff55a3fb1b8801ccd40adc2418bfaa8c383。正式 Latest 不变。
 
 - 增强模式按 GoBridge 实际能力注册内置平台，提供账号卡片、登录选择器、账号详情、授权验证与同设备加密备份。经典模式继续使用原界面。
 - 接入网易云、汽水、Bilibili 的资料查询，Spotify 按返回的产品字段展示套餐，Apple Music 单独显示目录资格。无会员证据时显示未知。
-- 社区索引与外部安装包分别限流和校验，区分 HTTP、格式、版本、权限与校验失败。第三方网络脚本不执行，内置平台随宿主更新。
+- 社区索引与外部安装包分别限制大小并校验，区分 HTTP、格式、版本、权限与校验失败。第三方网络脚本不执行，内置平台随宿主更新。
 - 保留 1.4.1 Build 130 播放链路、Bundle ID 与最低系统要求。新增原生插件与播放中切换模式测试，真实授权受平台和签名条件限制。
 
 ## Unora 1.4.1 测试版
