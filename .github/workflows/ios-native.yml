@@ -83,10 +83,14 @@ jobs:
         timeout-minutes: 10
         run: |
           xcrun simctl list devices available | grep "$DEVICE_ID"
+          signing=(CODE_SIGNING_ALLOWED=NO)
+          if [[ "$GITHUB_REF" == refs/heads/feature/ios-native-plugins-1.5.0 ]]; then
+            signing=(CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-)
+          fi
           xcodebuild -project ios/MusicDL.xcodeproj -scheme MusicDL -configuration Debug \
             -destination "platform=iOS Simulator,id=$DEVICE_ID" -resultBundlePath ios/build/NativeTests.xcresult \
             -parallel-testing-enabled NO -test-timeouts-enabled YES \
-            -maximum-test-execution-time-allowance 60 CODE_SIGNING_ALLOWED=NO test
+            -maximum-test-execution-time-allowance 60 "${signing[@]}" test
       - name: Test native screens and capture appearances
         timeout-minutes: 28
         run: |

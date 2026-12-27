@@ -19,6 +19,13 @@ final class NativeVisualTests: XCTestCase {
         let card = app.buttons["coda-detail-apple"]
         XCTAssertTrue(card.waitForExistence(timeout: 6))
         capture("coda-accounts")
+        let toggle = app.buttons["coda-switch-netease"]
+        XCTAssertTrue(toggle.isHittable)
+        let before = toggle.label
+        toggle.tap()
+        XCTAssertNotEqual(toggle.label, before)
+        toggle.tap()
+        XCTAssertEqual(toggle.label, before)
         if !card.isHittable { app.swipeUp() }
         card.tap()
         XCTAssertTrue(app.navigationBars["Apple Music"].waitForExistence(timeout: 6))

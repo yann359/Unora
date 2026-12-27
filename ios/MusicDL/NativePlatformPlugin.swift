@@ -12,7 +12,7 @@ struct NativePlatformPlugin: Identifiable, Hashable {
     var capabilities: [String] {
         [source.search ? "搜索" : nil, source.recommend ? "推荐" : nil, source.toplist ? "榜单" : nil,
          source.userPlaylists || login == .apple ? "个人歌单" : nil, source.lyrics ? "歌词" : nil,
-         source.playback ? (id == "spotify" ? "外部播放" : "按授权播放") : nil,
+         source.playback ? (id == "spotify" ? "试听或外部播放" : "按授权播放") : nil,
          login == .none ? nil : login.rawValue, supportsProfile || login == .spotify ? "资料" : nil,
          id == "bilibili" || id == "spotify" ? "会员查询" : nil].compactMap { $0 }
     }

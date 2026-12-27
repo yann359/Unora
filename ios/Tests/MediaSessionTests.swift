@@ -233,7 +233,8 @@ final class MediaSessionTests: XCTestCase {
         let model = AppModel(audio: engine)
         model.client.loadOfflinePreview()
         try await queue(engine)
-        try await waitFor("audio clock") { engine.player.currentTime().seconds > 0.1 }
+        engine.play()
+        try await waitFor("audio clock") { engine.isPlaying && engine.player.currentTime().seconds > 0.1 }
         let item = try XCTUnwrap(engine.player.currentItem)
         let position = engine.player.currentTime().seconds
         let songs = engine.songs
@@ -244,6 +245,7 @@ final class MediaSessionTests: XCTestCase {
         XCTAssertTrue(engine.player.currentItem === item)
         XCTAssertEqual(engine.songs, songs)
         XCTAssertGreaterThanOrEqual(engine.player.currentTime().seconds, position - 0.05)
+        try await waitFor("audio stopped during service switch") { engine.isPlaying && engine.player.currentTime().seconds > position + 0.1 }
         engine.pause()
         model.client.switchService(.enhanced)
         model.client.switchService(.classic)

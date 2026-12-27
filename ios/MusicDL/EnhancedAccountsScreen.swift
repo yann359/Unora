@@ -153,13 +153,12 @@ struct EnhancedAccountsScreen: View {
         let enabled = client.provider.permits(plugin.id)
         return AccountCard(id: plugin.id, name: plugin.name, summary: plugin.summary(client, accounts), enabled: enabled,
                            toggle: { client.enable(plugin.id, $0) })
-            .background(alignment: .leading) { Color.clear }
             .overlay {
                 HStack(spacing: 0) {
-                    Button { selected = plugin } label: { Color.clear.contentShape(Rectangle()) }
+                    Button { selected = plugin } label: { Rectangle().fill(.clear).contentShape(Rectangle()) }
                         .buttonStyle(.plain).accessibilityLabel(plugin.name + "账号详情")
                         .accessibilityIdentifier("coda-detail-" + plugin.id)
-                    Color.clear.frame(width: 52).allowsHitTesting(false)
+                    Spacer(minLength: 0).frame(width: 52).allowsHitTesting(false)
                 }
             }
     }
