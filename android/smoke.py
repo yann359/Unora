@@ -21,7 +21,7 @@ def nodes():
         sh("uiautomator","dump","/sdcard/ui.xml")
         xml=adb("exec-out","cat","/sdcard/ui.xml")
         items=list(ET.fromstring(xml).iter("node"))
-        if any("Pixel Launcher isn" in n.get("text","") for n in items):
+        if any(n.get("text","").startswith(("Pixel Launcher isn","Quickstep isn")) for n in items):
             tap(next(n for n in items if n.get("text")=="Wait"))
             continue
         return items
@@ -64,6 +64,9 @@ def session():
             if owner==pkg or (not owner and pkg in result and result.count("PlaybackState {")==1):
                 line=row
     if not line:
+        entries=[s for s in result.splitlines() if "PlaybackState {" in s and "position=" in s]
+        if len(entries)==1 and pkg in result:
+            line=entries[0]
         print("Session inventory",[s.strip()[:90] for s in result.splitlines()
               if pkg in s or "metadata:" in s][:14])
     return line
@@ -78,7 +81,7 @@ def launch():
     time.sleep(2)
 
 def prepare():
-    time.sleep(8)
+    time.sleep(14)
     sh("settings","put","system","screen_off_timeout","600000")
     sh("settings","put","secure","show_ime_with_hard_keyboard","0")
     sh("input","keyevent","KEYCODE_WAKEUP")
@@ -194,7 +197,11 @@ def test():
         click("unora.lrc",partial=True)
     find("本地歌词同步")
     shot("08-lyrics")
+    # Pause before reading coordinates to avoid targeting a moving lyric.
+    click("播放或暂停")
+    find("一分钟")
     click("一分钟")
+    click("播放或暂停")
     time.sleep(1)
     assert 59500<=playing()<66000
     sh("am","force-stop",pkg)

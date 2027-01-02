@@ -1,5 +1,18 @@
 # Unora 开发交接
 
+## 2027-01-02 · Android 阶段十二 · 隔离系统启动器弹窗
+
+1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
+2. feature/android-native，8686f39（按包名检查恢复状态）同步，Android 测试脚本、两份交接与更新记录本地在改。
+3. android/ 原生 Compose → JNI → Go NativeClientRequest 和 NativePlaybackAsset，单个 Media3 服务。保留 iOS、签名和现有用户资料。
+4. 让模拟器冷启动时只处理系统启动器的等待弹窗。
+5. 保持应用构建 ddeefac 不变，兼容 AOSP 启动器 Quickstep 弹窗。在暂停后操作歌词，以排除滚动中的坐标漂移。
+6. 再次检查应用恢复会话和断网播放。
+7. [模拟器运行](https://github.com/yann359/Unora/actions/runs/53293017131) Quickstep 无响应弹窗阻塞首个控件，已确认截图中的 Unora 正常显示推荐结果。
+8. 无新增业务验收，模拟器启动成功但自动化受阻。公开接口和真机授权无新增。
+9. 用 git rev-parse --show-toplevel 定位根目录，独立工作树无。工具和产物置于相邻 ../.tools/and、../outputs/android，均不提交。
+10. 重跑来源 53291823234 并核对摘要。
+
 ## 2027-01-02 · Android 阶段十一 · 修复后验收
 
 1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
