@@ -1,5 +1,18 @@
 # Unora 开发交接
 
+## 2027-01-02 · Android 阶段九 · 真实播放
+
+1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
+2. feature/android-native，4c96791（AOSP 验收）已同步。应用仍为 dfdde57，smoke.py 与文档待提交。
+3. android/ 原生 Compose → JNI → Go NativeClientRequest 和 NativePlaybackAsset，单个 Media3 服务。保留 iOS、签名和现有用户资料。
+4. 复核上一首及后台场景。
+5. [原包复测](https://github.com/yann359/Unora/actions/runs/53290670860) 通过应用源码比较及包摘要。7 张 Android 15 原始截图在 ../outputs/android/53290670860/review/。
+6. 继续复测系统命令、歌词、息屏和重启。
+7. 前台注入按键 88 后未检测到第一首，仍显示第二首，脚本在此停止。改为分别检查应用按钮和系统媒体会话。
+8. 模拟器已安装、启动，公开搜索 9 行可见结果，收藏、展开、队列可操作，两段 WAV 都进入 PLAYING，未检测到崩溃。无真人授权。
+9. 用 git rev-parse --show-toplevel 定位根目录，独立工作树无。工具和产物置于相邻 ../.tools/and、../outputs/android，均不提交。
+10. 原包不重编，运行 test(android) replay 脚本核对。
+
 ## 2027-01-02 · Android 阶段八 · 安装后复测
 
 1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
