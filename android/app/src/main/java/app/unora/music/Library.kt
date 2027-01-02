@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.*
 
 private val Context.data by preferencesDataStore("unora")
@@ -59,8 +61,11 @@ data class Shelf(
 }
 
 class Library(private val context:Context, private val scope:CoroutineScope) {
+    private val queueLock=Mutex()
+    val ready=CompletableDeferred<Unit>()
     val state = context.data.data.map { it[prefsKey] }.distinctUntilChanged()
         .map { it?.let { raw -> Shelf.decode(raw) } ?: Shelf() }
+        .onEach { ready.complete(Unit) }
         .stateIn(scope,SharingStarted.Eagerly,Shelf())
     fun change(update:(Shelf)->Shelf) = scope.launch {
         context.data.edit { p -> p[prefsKey] = update(p[prefsKey]?.let { Shelf.decode(it) } ?: Shelf()).encode() }
@@ -69,7 +74,7 @@ class Library(private val context:Context, private val scope:CoroutineScope) {
     fun record(song:Track) = change {
         it.put(HISTORY,(listOf(song)+it.lists[HISTORY].orEmpty()).distinctBy { row -> row.key }.take(150))
     }
-    suspend fun save(queue:List<Track>?,index:Int,position:Long) {
+    suspend fun save(queue:List<Track>?,index:Int,position:Long) = queueLock.withLock {
         context.data.edit { p ->
             if(queue!=null) p[queueKey]=queue.encoded().toString()
             p[positionKey]="$index,$position"

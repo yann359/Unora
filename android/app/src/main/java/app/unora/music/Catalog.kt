@@ -2,7 +2,8 @@ package app.unora.music
 
 import android.app.Application
 import android.content.Context
-import android.net.Uri
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.sync.Mutex
 import android.provider.MediaStore.Audio.Media
 import android.util.AtomicFile
 import coil.ImageLoader
@@ -21,6 +22,8 @@ import kotlin.coroutines.resumeWithException
 
 class Unora : Application(), ImageLoaderFactory {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val accounts=mutableStateOf(setOf<String>())
+    val accountLock=Mutex()
     val library by lazy { Library(this, appScope) }
     override fun newImageLoader() = ImageLoader.Builder(this)
         .memoryCache { MemoryCache.Builder(this).maxSizePercent(.13).build() }
@@ -46,7 +49,8 @@ data class Track(val id:String, val source:String, val name:String, val artist:S
     private fun String.substringBeforeIfBackup(strip:Boolean) = if (strip) substringBefore("?") else this
 }
 fun JSONObject.track() = Track(getString("id"),getString("source"),getString("name"),
-    optString("artist",optString("creator")),optString("cover").secureUrl(),optString("album"),
+    optString("artist",optString("creator")),if(optString("source")=="local" && optString("album_id").toLongOrNull()!=null)
+        "content://media/external/audio/albumart/"+optString("album_id") else optString("cover").secureUrl(),optString("album"),
     optInt("duration"), optString("extra","{}"),optBoolean("is_vip"),optString("album_id"))
 fun String.secureUrl():String {
     val url = replaceFirst(Regex("^http://"),"https://")
@@ -83,6 +87,10 @@ object Bridge {
             val id = ids.incrementAndGet()
             val job = scope.launch {
                 if (!cont.isActive) return@launch
+                if (!initialized) {
+                    cont.resumeWithException(IOException("音乐服务正在启动"))
+                    return@launch
+                }
                 try { cont.resume(execute(id,action,obj(*params))) }
                 catch (e:Exception) { cont.resumeWithException(e) }
             }

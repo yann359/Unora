@@ -1,5 +1,31 @@
 # Unora 开发交接
 
+## 2027-01-02 · Android 阶段七 · 修复模拟器启动
+
+1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
+2. feature/android-native，28f2f1c 同步，android/backend、Kotlin 应用、资源、smoke.py 及交接待提交。
+3. android/ 原生 Compose → JNI → Go NativeClientRequest 和 NativePlaybackAsset，单个 Media3 服务。保留 iOS、签名和现有用户资料。
+4. 解决 Android 15 x86_64 冷启动崩溃，保证签名包实际运行。
+5. 移除 Android 对桌面设置文件的依赖，Go 默认配置使用内存 SQLite，用户数据仍归 DataStore。增加内存模式测试、扫码切换互斥、最先返回的搜索先展示、队列顺序写入、备份排除和自适应图标。
+6. 等待新包和模拟器复测。
+7. [首轮验收](https://github.com/yann359/Unora/actions/runs/53288764158) 安装成功，启动后 Go 线程因 SIGSYS 系统调用 6 退出，已定位到 Linux 文件查询路径。该轮禁止交付。
+8. 本机 Go 门禁和内存配置通过，自适应图标目录增量链接一度失败，恢复 v26 目录后资源、五项测试及 lint 0 错误通过。未重测真机和公开接口。
+9. 用 git rev-parse --show-toplevel 定位根目录，独立工作树无。工具和产物置于相邻 ../.tools/and、../outputs/android，均不提交。
+10. 推送后核对新的 APK，特别检查 x86_64 沙盒中目录初始化与切歌。
+
+## 2027-01-02 · Android 阶段六 · 签名与回读
+
+1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
+2. feature/android-native，远端 28f2f1c（媒体与界面），本地改动为 Catalog、MusicModel、Profile、清单和资源、ANDROID_STATUS.md 以及本交接。
+3. android/ 原生 Compose → JNI → Go NativeClientRequest 和 NativePlaybackAsset，单个 Media3 服务。保留 iOS、签名和现有用户资料。
+4. 验证签名完整性，收集模拟器截图。
+5. [首次 APK](https://github.com/yann359/Unora/actions/runs/53288764158) 从 Artifact 18461829631 下载并核对，两个包同轮临时测试证书，arm64 11935374 字节、通用 41660124 字节。后续分支改动不在此包。
+6. 等待模拟器。新增加载顺序、会话互斥及隐私规则待重打。
+7. 不把第一轮包与最终测试包混装，证书每次变化。
+8. 本地再次验签 v2、压缩完整性、SHA-256、版本和 ABI 通过。首轮 lint 0 错误 25 警告，修改后编译、lint 0 错误 26 警告和五项测试通过。未新增公开接口和真机验收。
+9. 用 git rev-parse --show-toplevel 定位根目录，独立工作树无。工具和产物置于相邻 ../.tools/and、../outputs/android，均不提交。
+10. 核对运行 53288764158 的 Review，有缺陷则先修复后重测。
+
 ## 2027-01-02 · Android 阶段五 · 首轮 APK 验收
 
 1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。

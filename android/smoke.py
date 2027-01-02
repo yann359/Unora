@@ -76,8 +76,10 @@ def prepare():
             w.writeframes(tone*180)
         adb("push","/tmp/"+name,"/sdcard/Music/"+name)
         sh("am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Music/"+name)
-    Path("/tmp/unora.lrc").write_text("[00:00.00]测试信号开始\n[00:03.00]播放进度检查\n[00:10.00]本地歌词同步\n[00:20.00]点击文字跳转\n[01:00.00]一分钟\n")
-    adb("push","/tmp/unora.lrc","/sdcard/Download/unora.lrc")
+    Path("/tmp/unora.lrc.txt").write_text("[00:00.00]测试信号开始\n[00:03.00]播放进度检查\n[00:10.00]本地歌词同步\n[00:20.00]点击文字跳转\n[01:00.00]一分钟\n")
+    adb("push","/tmp/unora.lrc.txt","/sdcard/Download/unora.lrc.txt")
+
+    sh("am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Download/unora.lrc.txt")
 
 def test():
     prepare()
@@ -119,7 +121,12 @@ def test():
     find("Unora_Test_1",partial=True)
     click("歌词")
     click("添加本地 LRC 歌词")
-    click("unora.lrc",partial=True)
+    try:
+        click("unora.lrc",partial=True,wait=6)
+    except AssertionError:
+        sh("input","tap",75,144)
+        click("Downloads")
+        click("unora.lrc",partial=True)
     find("本地歌词同步")
     shot("08-lyrics")
     click("本地歌词同步")
@@ -159,6 +166,6 @@ finally:
     shot("last")
     print("Foreground process",sh("pidof",pkg) if pkg in sh("ps","-A") else "absent")
     crashes=sh("logcat","-b","crash","-d")
-    print("\n".join(line[:300] for line in crashes.splitlines() if "Exception" in line or "app.unora.music" in line)[:2500])
+    print("\n".join(line[:300] for line in crashes.splitlines() if "Exception" in line or "app.unora.music" in line or "Fatal signal" in line or "Caused by:" in line)[:2500])
     if pkg in crashes:
         raise AssertionError("Android crash")

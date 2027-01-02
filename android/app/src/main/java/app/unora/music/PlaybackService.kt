@@ -25,7 +25,6 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private val app get()=application as Unora
     private val library get()=app.library
-    private val persist=Dispatchers.IO.limitedParallelism(1)
     private lateinit var player:ExoPlayer
     private lateinit var session:MediaSession
     private var queue=listOf<Track>()
@@ -129,7 +128,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         val items=if(full) queue else null
         val i=player.currentMediaItemIndex
         val ms=player.currentPosition
-        app.appScope.launch(persist) { library.save(items,i,ms) }
+        app.appScope.launch(start=CoroutineStart.UNDISPATCHED) { library.save(items,i,ms) }
     }
     private fun update() {
         val format=player.audioFormat

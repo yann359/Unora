@@ -26,7 +26,13 @@ func configure(dir string) error {
 	if err := os.Chdir(dir); err != nil {
 		return err
 	}
-	for key, name := range map[string]string{"MUSIC_DL_CONFIG_DB": "settings.db", "MUSIC_DL_COOKIE_FILE": "cookies.json", "TMPDIR": "."} {
+	// Android persists preferences in DataStore. The desktop SQLite VFS
+	// uses Linux-only filesystem calls (notably lstat on amd64) that
+	// Android disallows. Only keep the connector defaults in memory.
+	if err := os.Setenv("MUSIC_DL_CONFIG_DB", ":memory:"); err != nil {
+		return err
+	}
+	for key, name := range map[string]string{"MUSIC_DL_COOKIE_FILE": "cookies.json", "TMPDIR": "."} {
 		if err := os.Setenv(key, filepath.Join(dir, name)); err != nil {
 			return err
 		}

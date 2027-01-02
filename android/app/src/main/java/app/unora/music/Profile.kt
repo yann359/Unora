@@ -121,9 +121,7 @@ private val quality=listOf("最高可用","标准","高品质")
                         Text("经典模式使用内置公开来源。Coda 增强模式提供平台账号连接，不运行远程脚本。",color=muted)
                         Spacer(Modifier.height(8.dp))
                         Picker(listOf("经典","Coda 增强"),shelf.get("enhanced")) { mode ->
-                            if(mode==0) vm.connected.forEach { vm.setAccount(it,"") }
-                            vm.library.set("enhanced",mode)
-                            vm.account=null;vm.closeDetail();close()
+                            vm.switchMode(mode);close()
                         }
                         Hint("切回经典时断开临时登录，保留当前播放进度和队列。")
                     }
@@ -247,6 +245,7 @@ private val quality=listOf("最高可用","标准","高品质")
         }
     }
 }
+@OptIn(coil.annotation.ExperimentalCoilApi::class)
 @Composable private fun CacheSettings() {
     val vm=LocalModel.current
     val app=vm.app

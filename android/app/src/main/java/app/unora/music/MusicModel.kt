@@ -8,6 +8,8 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.channels.Channel
 import org.json.*
 import java.net.URL
 import java.io.File
@@ -36,9 +38,8 @@ class MusicModel(application:Application):AndroidViewModel(application) {
     var sheet by mutableStateOf("")
     var full by mutableStateOf(false)
     var lyrics by mutableStateOf(false)
-    var connected by mutableStateOf(setOf<String>())
+    val connected get()=app.accounts.value
     var account by mutableStateOf<Source?>(null)
-    var attempts by mutableIntStateOf(0)
     private var refreshJob:Job?=null
     private var searchJob:Job?=null
     private var detailJob:Job?=null
@@ -53,6 +54,7 @@ class MusicModel(application:Application):AndroidViewModel(application) {
         app.bindService(Intent(app,PlaybackService::class.java).setAction("app.unora.LOCAL"),connection,Context.BIND_AUTO_CREATE)
         viewModelScope.launch {
             home=withContext(Dispatchers.IO) { Discover.read(disk) }
+            library.ready.await()
             refresh()
         }
     }
@@ -115,22 +117,24 @@ class MusicModel(application:Application):AndroidViewModel(application) {
             val link=q.startsWith("https://")
             // Show the first providers immediately while slower calls complete.
             val groups=if(link) listOf(ids) else ids.chunked(3)
-            val pending=groups.map { batch ->
-                async(Dispatchers.IO) {
-                    attempt {
+            val replies=Channel<Results?>(groups.size)
+            groups.forEach { batch ->
+                launch(Dispatchers.IO) {
+                    val response=attempt {
                         val data=Bridge.request("search","sources" to JSONArray(batch),"type" to type,"q" to q)
                         val tracks=data.rows().filter { it.source in ids }
                         val items=data.rows("playlists").filter { it.source in ids }
                         Results(tracks,items,hint=if(data.optJSONArray("errors").objectsCount()>0) "部分音源未响应" else "",
                             kind=data.optString("kind",type))
                     }
+                    replies.send(response)
                 }
             }
             var collected=Results(kind=type)
-            for((i,deferred) in pending.withIndex()) {
-                val batch=deferred.await()
+            repeat(groups.size) { i ->
+                val batch=replies.receive()
                 collected=Results(collected.songs+batch?.songs.orEmpty(),collected.collections+batch?.collections.orEmpty(),
-                    i<pending.lastIndex,if(batch==null || batch.hint.isNotBlank()) "部分音源未响应" else collected.hint,
+                    i<groups.lastIndex,if(batch==null || batch.hint.isNotBlank()) "部分音源未响应" else collected.hint,
                     batch?.kind ?: type)
                 results=collected
             }
@@ -145,7 +149,6 @@ class MusicModel(application:Application):AndroidViewModel(application) {
                 val disabled=shelf.disabled
                 shelf.copy(disabled=if(id in disabled) disabled-id else disabled+id)
             }.join()
-            delay(100)
             search(source="")
             refresh()
         }
@@ -212,11 +215,33 @@ class MusicModel(application:Application):AndroidViewModel(application) {
             else->"最近发布的 Android 版本 "+result.removePrefix("android-v")
         })
     }
-    fun setAccount(source:String,cookie:String) = viewModelScope.launch {
-        val ok=attempt { Bridge.request("cookies.save","cookies" to obj(source to cookie)) }
-        if(ok==null) tell("未能更新授权") else {
-            connected=if(cookie.isBlank()) connected-source else connected+source
-            tell(if(cookie.isBlank()) "本次连接已断开" else "已获得本次会话，会员及逐曲权限另验")
+    fun setAccount(source:String,cookie:String) = app.appScope.launch(Dispatchers.Main.immediate) {
+        app.accountLock.withLock {
+            if(cookie.isNotEmpty() && library.state.value.get("enhanced")!=1) return@withLock
+            val ok=attempt { Bridge.request("cookies.save","cookies" to obj(source to cookie)) }
+            if(ok==null) tell("未能更新授权") else {
+                app.accounts.value=if(cookie.isBlank()) connected-source else connected+source
+                tell(if(cookie.isBlank()) "本次连接已断开" else "已获得本次会话，会员及逐曲权限另验")
+            }
+        }
+    }
+    fun switchMode(mode:Int) {
+        account=null
+        closeDetail()
+        searchJob?.cancel()
+        refreshJob?.cancel()
+        app.appScope.launch(Dispatchers.Main.immediate) {
+            app.accountLock.withLock {
+                if(mode==0 && connected.isNotEmpty()) {
+                    val ok=attempt { Bridge.request("cookies.save","cookies" to JSONObject(connected.associateWith { "" })) }
+                    if(ok==null) { tell("未能断开会话，请重试");return@launch }
+                    app.accounts.value=emptySet()
+                }
+                library.set("enhanced",mode).join()
+                library.state.first { it.get("enhanced")==mode }
+            }
+            refresh()
+            search()
         }
     }
 }
