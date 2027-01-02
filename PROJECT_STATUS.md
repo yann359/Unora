@@ -1,5 +1,31 @@
 # Unora 开发交接
 
+## 2027-01-02 · Android 阶段二 · 原生桥接
+
+1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
+2. feature/android-native，897acd7（Build 133 交接），新建 android/ 和进度文档未提交，尚未推送。
+3. android/ 原生 Compose → JNI → Go NativeClientRequest 和 NativePlaybackAsset，单个 Media3 服务。保留 iOS、签名和现有用户资料。
+4. 在 Android 沙盒内直接复用 13 个平台的现有实现。
+5. android/backend 提供受限的字节接口和取消操作，原样保留平台返回的鉴权边界。完成 Gradle 工程与四架构交叉编译脚本。
+6. 待执行交叉编译、Kotlin UI 及模拟器验收。
+7. 公开服务波动。初次抽样程序把 kind 错当成数组，已修正。三源英文查询一轮未返回歌曲。
+8. 本机 Go 1.26.1 四包、桥接门禁通过。UNORA_METADATA=1 六源中文搜索 25 首、两源报错，推荐 60、榜单 102。模拟器和真机授权未测。
+9. 用 git rev-parse --show-toplevel 定位根目录，独立工作树无。工具和产物置于相邻 ../.tools/and、../outputs/android，均不提交。
+10. 运行 android/native.sh 并编译 Compose。禁止混入旧 APK 签名。
+
+## 2027-01-02 · Android 阶段一 · 选型
+
+1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
+2. feature/android-native，从与远端一致的 897acd7（Build 133 交接）创建，远端无同名分支，仅本交接未提交。
+3. android/ 原生 Compose → JNI → Go NativeClientRequest 和 NativePlaybackAsset，单个 Media3 服务。保留 iOS、签名和现有用户资料。
+4. 独立交付 Android APK 与 Actions 回归。
+5. 核对正式标签 df87f90、测试 fcb982a、最新 iOS 设计及截图，比较旧 Gio 与上游 848e9e3。采用上游 JNI 构建思路，禁用 WebView、监听端口和外部脚本。
+6. 桥接、界面、构建和模拟器待做。
+7. 本机没有现成 Android 工具链。平台访问受授权和地区限制。
+8. 模拟器、公开接口、真机授权均未测，无构建。
+9. 用 git rev-parse --show-toplevel 定位根目录，独立工作树无。工具和产物置于相邻 ../.tools/and、../outputs/android，均不提交。
+10. 从 android/backend 开始，工作流只发 Artifact，不创建发布。
+
 ## 2026-12-27 · Unora 1.5.0 Build 133 · 原生插件与增强账号测试版
 
 [测试预发布](https://github.com/yann359/Unora/releases/tag/build-133) · [自行签名 IPA](https://github.com/yann359/Unora/releases/download/build-133/Unora-v1.5.0-Build133.ipa) · [Actions](https://github.com/yann359/Unora/actions/runs/52035654125) · [功能与权限矩阵](docs/music-account-connection-matrix.md)

@@ -1,0 +1,6 @@
+<resources>
+    <style name="UnoraTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">#163D36</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

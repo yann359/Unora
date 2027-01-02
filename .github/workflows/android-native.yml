@@ -1,0 +1,51 @@
+name: Unora Android
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/android-native]
+    tags: ['android-v*']
+    paths: ['android/**', '.github/workflows/android-native.yml']
+permissions:
+  contents: read
+concurrency:
+  group: android-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 42
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.1'
+          cache: false
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Prepare SDK
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: unora-go-1.26.1-${{ hashFiles('go.sum', 'android/backend/**','core/**','internal/**','android/native.sh') }}
+          restore-keys: unora-go-1.26.1-
+      - name: Test JNI boundary and compile native libraries
+        run: |
+          go test ./backend
+          ./native.sh
+      - name: Check dependency resolution
+        run: ./gradlew :app:checkReleaseAarMetadata
