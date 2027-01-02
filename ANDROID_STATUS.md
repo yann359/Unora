@@ -3,18 +3,19 @@
 ## 2027-01-02 · 1.0.0 Build 1 · 测试分支
 
 1. Android 包名 `app.unora.music`，最低 Android 8.0（API 26），compile / target SDK 36。测试版与 iOS 正式版 1.3.0 Build 122、iOS 预发布 1.5.0 Build 133 独立。
-2. 分支 [feature/android-native](https://github.com/yann359/Unora/tree/feature/android-native)，起点 897acd7。01c6389 引入工程和 JNI，02c5335 修复 SDK 路径，28f2f1c 引入界面、媒体、资料库与验收流程。无合并主分支、无发版、无 Android 标签。
+2. 分支 [feature/android-native](https://github.com/yann359/Unora/tree/feature/android-native)，起点 897acd7。01c6389 引入工程和 JNI，02c5335 修复 SDK 路径，28f2f1c 引入界面、媒体、资料库与验收流程。dfdde57 改用内存配置、串行更新登录会话并排除自动数据迁移。无合并主分支、无发版、无 Android 标签。
 3. 根目录 `android/` 内的 Kotlin 原生工程共享仓库根 Go 模块。入口和边界见下文。
 4. 目标为可安装、可搜索、可后台播放和恢复资料库的双架构类型测试包，优先验证 ARM64 安装包内容和 x86_64 模拟器。
 5. 功能范围与已知限制见下。沿用 AGPL-3.0、原项目署名及 Unora 图标。第三方许可由 `notices.py` 从实际依赖收集。
 6. 待真机确认各平台逐曲许可、扫码、耳机和来电。需要平台开发者资质的 Apple Music 订阅与 Spotify 账号未接入。
 7. 独立临时测试证书，每次云构建可能不同。升级或换签前先备份。仅在系统提示签名冲突且确认数据已妥善保存后才考虑卸载，卸载会清除私有数据。
-8. 本地 Windows 验证 Go 1.26.1 四包回归、桥接、Gradle Debug / Release Kotlin 编译及 5 个 JVM 测试。公开接口一次查询返回 25 首、推荐 60 个、榜单 102 个，搜索两源未响应。其他时段或地区可能为空。真机授权未测。
+8. 本地 Windows 验证 Go 1.26.1 四包回归、桥接、Gradle Debug / Release Kotlin 编译及 5 个 JVM 测试。公开接口一次查询返回 25 首、推荐 60 个、榜单 102 个，搜索两源未响应。dfdde57 重跑公开抽样返回 59 首、60 个歌单、102 个榜单，一个来源未响应。Go vet 和 Android 桥接测试通过。本机 Release Lint 0 错误 24 警告（含依赖版本、资源和 Kotlin 建议）。其他时段或地区可能为空。真机授权未测。
 9. 根目录用 `git rev-parse --show-toplevel` 获取，`git worktree list` 无独立工作树。编译缓存和桌面安装包不入库，见相邻目录 `../outputs/android/`。
 10. 在根目录先检查 `git status -sb`、`git log -5 --oneline`。如需改动 iOS 以外的共享代码，先单独复测 Go 层。本分支的发布开关保持关闭。
 
 ## 实现和数据流
 
+- [首轮 APK 验收](https://github.com/yann359/Unora/actions/runs/53288764158) 在 Android 15 x86_64 上安装成功，启动时 Go 线程触发 SIGSYS（Linux lstat）。此轮 APK 作废。Android 配置留给 DataStore，Go 连接器只在内存加载默认设置，不使用桌面 settings.db 文件。
 - 本仓库原有的 `desktop_app/android/org/gioui` 是旧 Gio 和网页桥。参考 [上游 848e9e3](https://github.com/guohuiyuan/go-music-dl/tree/848e9e37a952917780b3d75d79c01666fabf5bc3/desktop_app/android) 的 Gradle Wrapper、NDK 交叉编译、JNI 和媒体服务生命周期。上游新版仍以网页承载交互，使用另一版 music-lib。本分支固定 Unora 自己的 go.mod 和原生适配层。
 - `android/backend/` 用 c-shared 将 allowlist 内的命令桥接到 `internal/web/native_client.go` 和 `native_playback.go`。UTF-8 字节传输，不开端口、不加载 WebView、不执行远程脚本。网络与解析在工作线程，取消沿请求编号传播。部分旧提供方没有原生取消，在受限并发池内完成后丢弃结果。
 - `android/app/src/main/java/app/unora/music/` 下，MainActivity 和 Browse 提供暖白/深墨色界面与四页导航。MusicModel 协调发现、聚合搜索和详情。Catalog 读取平台能力，Library 用 DataStore 保存历史、收藏、歌单、偏好和暂停恢复点。MediaStore 按需请求读取音频权限。Profile 处理设置及扫码会话。
@@ -42,8 +43,9 @@
 go test ./android/backend ./core ./internal/web ./internal/spotify ./internal/appshell
 cd android
 ./native.sh
+export GITHUB_SHA=$(git rev-parse HEAD)
 ./gradlew testDebugUnitTest lintRelease assembleRelease
-GITHUB_SHA=$(git rev-parse HEAD) python3 package.py
+python3 package.py
 ```
 
 3. `android/dist` 包含两个安装包、证书指纹、构建提交、许可及校验和。运行 `sha256sum -c *.sha256` 核对。小米 8 优先 arm64-v8a，模拟器用 universal。安装可用系统安装器，或连接已授权的设备运行 `adb install -r 文件名.apk`。两个包共用包名和同一轮证书，只需装一个。

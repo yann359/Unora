@@ -1,5 +1,18 @@
 # Unora 开发交接
 
+## 2027-01-02 · Android 阶段八 · 安装后复测
+
+1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
+2. feature/android-native，dfdde57（内存配置和会话互斥）已同步，工作流、smoke.py 和交接待提交。
+3. android/ 原生 Compose → JNI → Go NativeClientRequest 和 NativePlaybackAsset，单个 Media3 服务。保留 iOS、签名和现有用户资料。
+4. 验证原签名包，通过重用 Artifact 节省编译。
+5. [修复版](https://github.com/yann359/Unora/actions/runs/53289835262) 产物 18461928565 已回读，校验两包的签名、版本、哈希、12 个共享库 16 KB 对齐及署名。
+6. 模拟器需复测播放。
+7. Android 15 x86_64 已安装并显示真实发现结果。Pixel Launcher 无响应弹窗挡住导航，首次操作脚本失败。切换 AOSP 镜像并取消启动时变更分辨率。
+8. Go vet、桥接、公开抽样 59 首、60 歌单、102 榜单，一个搜索来源报错。模拟器未再触发启动 SIGSYS。真机未测。
+9. 用 git rev-parse --show-toplevel 定位根目录，独立工作树无。工具和产物置于相邻 ../.tools/and、../outputs/android，均不提交。
+10. 复测任务会强制检查应用源码未变并校验同一 APK。只重试界面测试。
+
 ## 2027-01-02 · Android 阶段七 · 修复模拟器启动
 
 1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。

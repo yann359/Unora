@@ -17,8 +17,15 @@ def shot(name):
     (out/(name+".png")).write_bytes(adb("exec-out","screencap","-p"))
 
 def nodes():
-    sh("uiautomator","dump","/sdcard/ui.xml")
-    return list(ET.fromstring(adb("exec-out","cat","/sdcard/ui.xml")).iter("node"))
+    for _ in range(4):
+        sh("uiautomator","dump","/sdcard/ui.xml")
+        xml=adb("exec-out","cat","/sdcard/ui.xml")
+        items=list(ET.fromstring(xml).iter("node"))
+        if any("Pixel Launcher isn" in n.get("text","") for n in items):
+            tap(next(n for n in items if n.get("text")=="Wait"))
+            continue
+        return items
+    raise AssertionError("Launcher stuck")
 
 def find(label,wait=12,partial=False):
     deadline=time.monotonic()+wait
@@ -60,8 +67,7 @@ def launch():
     time.sleep(2)
 
 def prepare():
-    sh("wm","size","1080x2250")
-    sh("wm","density","420")
+    time.sleep(8)
     sh("settings","put","system","screen_off_timeout","600000")
     sh("settings","put","secure","show_ime_with_hard_keyboard","0")
     sh("input","keyevent","KEYCODE_WAKEUP")
@@ -84,7 +90,7 @@ def prepare():
 def test():
     prepare()
     launch()
-    find("音乐库",wait=25)
+    find("音乐库",wait=30)
     time.sleep(9)
     shot("01-discover")
     click("搜索")
@@ -105,8 +111,10 @@ def test():
     time.sleep(2)
     shot("05-mini")
     playing()
-    candidates=[n for n in nodes() if "Unora_Test_1" in n.get("text","")]
-    tap(candidates[-1])
+    play=find("播放或暂停")
+    x,y,u,v=map(int,re.findall(r"\d+",play.get("bounds")))
+    sh("input","tap",x//2,(y+v)//2)
+    time.sleep(1)
     find("收起播放器")
     shot("06-player")
     click("收藏")
@@ -119,12 +127,13 @@ def test():
     back()
     sh("input","keyevent",88)
     find("Unora_Test_1",partial=True)
+    shot("before-lyrics")
     click("歌词")
     click("添加本地 LRC 歌词")
     try:
         click("unora.lrc",partial=True,wait=6)
     except AssertionError:
-        sh("input","tap",75,144)
+        sh("input","tap",75,170)
         click("Downloads")
         click("unora.lrc",partial=True)
     find("本地歌词同步")
@@ -164,6 +173,7 @@ try:
     test()
 finally:
     shot("last")
+    print("Visible controls",[(n.get("text","")[:26],n.get("content-desc","")[:22]) for n in nodes() if n.get("text") or n.get("content-desc")][:30])
     print("Foreground process",sh("pidof",pkg) if pkg in sh("ps","-A") else "absent")
     crashes=sh("logcat","-b","crash","-d")
     print("\n".join(line[:300] for line in crashes.splitlines() if "Exception" in line or "app.unora.music" in line or "Fatal signal" in line or "Caused by:" in line)[:2500])
