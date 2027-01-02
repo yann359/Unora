@@ -53,8 +53,19 @@ def back():
 
 def session():
     result=sh("dumpsys","media_session")
-    line=next((s for s in result.splitlines() if "PlaybackState {" in s and "position=" in s),"")
-    print("MediaSession",line[:104],flush=True)
+    # A paused session may be listed after Android's own media sessions.
+    owner=""
+    line=""
+    for row in result.splitlines():
+        if row.strip().startswith("package="):
+            owner=row.strip().split("=",1)[1].split()[0]
+        if "PlaybackState {" in row and "position=" in row:
+            print("Session",owner,row[:260],flush=True)
+            if owner==pkg or (not owner and pkg in result and result.count("PlaybackState {")==1):
+                line=row
+    if not line:
+        print("Session inventory",[s.strip()[:90] for s in result.splitlines()
+              if pkg in s or "metadata:" in s][:14])
     return line
 
 def playing():
@@ -183,16 +194,28 @@ def test():
         click("unora.lrc",partial=True)
     find("本地歌词同步")
     shot("08-lyrics")
-    click("本地歌词同步")
+    click("一分钟")
     time.sleep(1)
-    assert playing()>=9500
+    assert 59500<=playing()<66000
     sh("am","force-stop",pkg)
     sh("cmd","uimode","night","yes")
     launch()
     find("播放或暂停",wait=20)
     restored=session()
-    assert re.search(r"state=(?:PAUSED|Paused|2)",restored,re.I)
-    assert int(re.search(r"position=(\d+)",restored).group(1))>=9500, "lost seek position"
+    play=find("播放或暂停")
+    x,y,u,v=map(int,re.findall(r"\d+",play.get("bounds")))
+    sh("input","tap",x//2,(y+v)//2)
+    find("收起播放器")
+    shot("restored")
+    def timeline():
+        return next(n.get("text") for n in nodes() if re.fullmatch(r"\d+:\d\d",n.get("text","")))
+    t1=timeline()
+    time.sleep(1.3)
+    t2=timeline()
+    print("Paused timeline on restore",t1,t2)
+    assert t1==t2 and t1>="1:00", "lost paused position"
+    click("收起播放器")
+    restored=session()
     click("音乐库")
     find("本地音乐",partial=True)
     assert sum("本地音乐"==n.get("text") for n in nodes())>=2, "playlist persistence"
@@ -201,7 +224,7 @@ def test():
     shot("10-dark")
     click("播放或暂停")
     time.sleep(1.5)
-    assert playing()>=9500
+    assert playing()>=59500
     click("播放或暂停")
     sh("svc","wifi","disable")
     sh("svc","data","disable")
@@ -210,6 +233,8 @@ def test():
     time.sleep(2)
     playing()
     shot("11-offline")
+    assert re.search(r"state=(?:PAUSED|Paused|2)",restored,re.I)
+    assert int(re.search(r"position=(\d+)",restored).group(1))>=59500, "lost session position"
     print("Passed APK install, launch, real local playback, queue, seek, media keys, background, screen-off, restart and favorite",flush=True)
 
 try:

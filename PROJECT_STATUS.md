@@ -1,5 +1,18 @@
 # Unora 开发交接
 
+## 2027-01-02 · Android 阶段十一 · 修复后验收
+
+1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
+2. feature/android-native，ddeefac（系统切歌与本地恢复）已同步。smoke.py、CHANGELOG.md 与本交接在本地。
+3. android/ 原生 Compose → JNI → Go NativeClientRequest 和 NativePlaybackAsset，单个 Media3 服务。保留 iOS、签名和现有用户资料。
+4. 验证真实恢复状态、歌词定位与断网。
+5. [新包](https://github.com/yann359/Unora/actions/runs/53291823234) 两个签名包已回读，应用内及系统上一首、下一首按曲名核对通过。
+6. 需要同包复测重启流程。
+7. 旧脚本对系统第一条 PlaybackState 断言失败，需按包名区分并观察播放器实际显示。
+8. Android 15 通过安装、搜索、播放、切歌、后台和息屏。重启后第一条会话状态 ERROR，归属待核。未新增公开接口和真实账号测试。
+9. 用 git rev-parse --show-toplevel 定位根目录，独立工作树无。工具和产物置于相邻 ../.tools/and、../outputs/android，均不提交。
+10. 只改脚本重跑 53291823234 的包，保留暂停和位置断言。
+
 ## 2027-01-02 · Android 阶段十 · 对照系统媒体状态
 
 1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
