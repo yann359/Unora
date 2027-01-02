@@ -1,5 +1,18 @@
 # Unora 开发交接
 
+## 2027-01-02 · Android 1.0.0 Build 1 · APK 测试交付
+
+1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
+2. feature/android-native，记录时 HEAD 与远端均为 5091f09（AOSP 启动器兼容），仅三份交接文档待提交。构建 ddeefac8b7420cacf705fe6d57cb23356a22d25a，应用源码未再变化。
+3. android/ 原生 Compose → JNI → Go NativeClientRequest 和 NativePlaybackAsset，单个 Media3 服务。保留 iOS、签名和现有用户资料。
+4. 独立分支交付 Android APK 与真实截图，不更新现有 Release。
+5. [Actions 测试包](https://github.com/yann359/Unora/actions/runs/53291823234/artifacts/18463920263) 回读通过。ARM64 11940374 字节，通用 41664424 字节，测试证书与哈希、架构和升级步骤见 [ANDROID_STATUS.md](ANDROID_STATUS.md)。同目录 ../outputs/android/53291823234/ 内含源码 ZIP 与 12 张原图预览。
+6. 真机、授权在线实曲、网络中断恢复、通话、耳机、帧率与泄漏仍待验。
+7. 原设备检查误读 com.android.bluetooth 的 ERROR。改为核对应用包名后确认 app.unora.music 暂停于 60000 毫秒。云端临时签名不保证下一轮可覆盖安装。
+8. [同包复验通过](https://github.com/yann359/Unora/actions/runs/53293335336) Android 15 x86_64 通用包启动，公开搜索可见 8 项，部分来源失败。真实本地 WAV、歌词定位、系统媒体控制、息屏、歌单收藏、深色、断网本地播放和重启通过。未实测真人授权。Go 四包、桥接、vet、5 项 JVM、Lint 零错误，24 个警告。
+9. 用 git rev-parse --show-toplevel 定位根目录，独立工作树无。工具和产物置于相邻 ../.tools/and、../outputs/android，均不提交。
+10. 从 ANDROID_STATUS.md 与 git log -3 --oneline 接续，等待用户体验。请勿合并主分支或创建正式发布。
+
 ## 2027-01-02 · Android 阶段十二 · 隔离系统启动器弹窗
 
 1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。

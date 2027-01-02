@@ -1,5 +1,15 @@
 # 更新记录
 
+## Unora Android 1.0.0 Build 1 测试版 · 2027-01-02
+
+[应用源码 ddeefac](https://github.com/yann359/Unora/tree/ddeefac8b7420cacf705fe6d57cb23356a22d25a/android) · [测试 APK 与 SHA-256](https://github.com/yann359/Unora/actions/runs/53291823234/artifacts/18463920263) · [构建与验收交接](ANDROID_STATUS.md)
+
+- 新建独立 Android 工程和 Ubuntu 工作流。Kotlin、Compose、Media3、DataStore 与进程内 Go JNI，保留 13 个平台的能力目录。无 WebView 主界面或本地 HTTP 监听。iOS 包、代码、签名、版本和正式 Latest 保持不变。
+- 增加发现、聚合搜索、平台筛选、歌单管理、收藏、历史、本地音乐、扫码临时会话、外观和备份。浮动播放条和全屏页共用同一服务，支持真实逐字及逐行歌词、手动定位和播放模式。
+- 修复启动阶段桌面配置库的文件调用与 Android 沙盒不兼容、慢来源延迟展示以及会话切换的时序问题。修复系统“上一首”退回本曲开头，重启时准备本地曲目并保持暂停。Android 数据由 DataStore 持久化，连接器默认配置留在内存。
+- Android 8.0 起。测试签名，ARM64 11,940,374 字节，通用 41,664,424 字节。测试包按工作流保留期提供，不更新正式 Release。请勿混装不同轮次的临时证书。
+- Go、5 项 JVM 测试与本机 Release Lint 通过。Android 15 模拟器已验证启动、真实发现与搜索、两段本地 WAV 播放、队列、系统媒体切歌、息屏、本地 LRC 点击定位、收藏歌单持久化、暂停恢复及断网后的本地播放。[同包复测通过](https://github.com/yann359/Unora/actions/runs/53293335336)。原构建的设备检查误读系统蓝牙会话，后按包名核对。需继续核对真机后台策略、蓝牙、平台逐曲授权和高刷表现。
+
 ## Unora 1.5.0 Build 133 测试版 · 2026-12-27
 
 [测试预发布](https://github.com/yann359/Unora/releases/tag/build-133) · [IPA](https://github.com/yann359/Unora/releases/download/build-133/Unora-v1.5.0-Build133.ipa) · [原生测试](https://github.com/yann359/Unora/actions/runs/52035654125) · [平台支持矩阵](docs/music-account-connection-matrix.md)
