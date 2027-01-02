@@ -83,7 +83,9 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),true)
             .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK)
-            .setMaxSeekToPreviousPositionMs(0).build()
+            // Media3 restarts the current item after this threshold. System
+            // previous must select the preceding song even late in the track.
+            .setMaxSeekToPreviousPositionMs(Long.MAX_VALUE).build()
         val open=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session=MediaSession.Builder(this,player).setSessionActivity(open).build()
@@ -178,7 +180,15 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             if(song.cover.startsWith("https://")) metadata.setArtworkUri(Uri.parse(song.cover))
             MediaItem.Builder().setMediaId(song.key).setUri(uri).setMediaMetadata(metadata.build()).build()
         },index,ms)
-        if(start) { player.prepare(); player.play() }
+        if(start) {
+            player.prepare()
+            player.play()
+        } else {
+            player.pause()
+            // Expose a paused, seekable session on restore. Do not resolve
+            // online audio before an explicit play request.
+            if(tracks[index].local) player.prepare()
+        }
         snapshot(true)
         update()
     }

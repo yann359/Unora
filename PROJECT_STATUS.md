@@ -1,5 +1,18 @@
 # Unora 开发交接
 
+## 2027-01-02 · Android 阶段十 · 对照系统媒体状态
+
+1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
+2. feature/android-native，6eb6387（同包系统控制测试）同步。PlaybackService.kt、smoke.py、CHANGELOG.md 草稿与交接待提交。
+3. android/ 原生 Compose → JNI → Go NativeClientRequest 和 NativePlaybackAsset，单个 Media3 服务。保留 iOS、签名和现有用户资料。
+4. 让系统上一首和暂停恢复行为符合预期。
+5. [Android 15 复测](https://github.com/yann359/Unora/actions/runs/53291131614) 脚本通过，但检查明细发现系统 previous 实际回到同一首开头，恢复时有 ERROR。修正 Media3 previous 阈值并在恢复本地曲目时 prepare 后保持暂停。加强断言，比较曲名与位置。
+6. 需构建新签名包并重新验收。
+7. 旧脚本只检查 PLAYING，未比较实际曲名，旧通知截图只显示桌面。真机蓝牙未验。
+8. dfdde57 的通用包通过模拟器实际界面切歌、系统暂停恢复与下一首、后台、息屏、本地歌词点击到 10000 毫秒、重启未自播、歌单与收藏保留。公开搜索屏幕可见 9 条。真机授权未测。
+9. 用 git rev-parse --show-toplevel 定位根目录，独立工作树无。工具和产物置于相邻 ../.tools/and、../outputs/android，均不提交。
+10. 本地增量校验后仅推送 Android 播放修复，等待新包和设备任务。
+
 ## 2027-01-02 · Android 阶段九 · 真实播放
 
 1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。

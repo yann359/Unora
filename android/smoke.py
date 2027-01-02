@@ -144,8 +144,18 @@ def test():
         else:
             assert re.search(r"state=(?:PLAYING|Playing|3)",state,re.I)
         dump=sh("dumpsys","media_session")
-        print("Current title",re.findall(r"metadata:.*?(Unora_Test_\d)",dump)[:1])
-    sh("cmd","statusbar","expand-notifications")
+        titles=re.findall(r"metadata:.*?(Unora_Test_\d)",dump)
+        print("Current title",titles[:1])
+        assert titles[:1]==["Unora_Test_2" if command=="next" else "Unora_Test_1"],command
+    notification=sh("dumpsys","notification")
+    print("Notification service has Unora:",pkg in notification)
+    sh("cmd","statusbar","expand-settings")
+    time.sleep(2)
+    if not any("Unora" in n.get("text","") for n in nodes()):
+        sh("cmd","statusbar","collapse")
+        time.sleep(.6)
+        sh("input","swipe",520,4,520,1940,480)
+        time.sleep(1.5)
     shot("09-media")
     sh("cmd","statusbar","collapse")
     sh("input","keyevent",223)
@@ -180,13 +190,26 @@ def test():
     sh("cmd","uimode","night","yes")
     launch()
     find("播放或暂停",wait=20)
-    assert not re.search(r"state=(?:PLAYING|Playing|3)",session(),re.I)
+    restored=session()
+    assert re.search(r"state=(?:PAUSED|Paused|2)",restored,re.I)
+    assert int(re.search(r"position=(\d+)",restored).group(1))>=9500, "lost seek position"
     click("音乐库")
     find("本地音乐",partial=True)
     assert sum("本地音乐"==n.get("text") for n in nodes())>=2, "playlist persistence"
     click("我喜欢的音乐")
     find("Unora_Test_1",partial=True)
     shot("10-dark")
+    click("播放或暂停")
+    time.sleep(1.5)
+    assert playing()>=9500
+    click("播放或暂停")
+    sh("svc","wifi","disable")
+    sh("svc","data","disable")
+    time.sleep(2)
+    click("播放或暂停")
+    time.sleep(2)
+    playing()
+    shot("11-offline")
     print("Passed APK install, launch, real local playback, queue, seek, media keys, background, screen-off, restart and favorite",flush=True)
 
 try:
