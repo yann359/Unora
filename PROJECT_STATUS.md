@@ -1,5 +1,18 @@
 # Unora 开发交接
 
+## 2027-01-02 · Android 阶段三 · Ubuntu 环境
+
+1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
+2. feature/android-native，远端与本地 01c6389（工程和 JNI），本地 Catalog.kt、Library.kt 与文档在改。
+3. android/ 原生 Compose → JNI → Go NativeClientRequest 和 NativePlaybackAsset，单个 Media3 服务。保留 iOS、签名和现有用户资料。
+4. 先验证多架构工具链，避免在完整打包后发现编译环境错误。
+5. 完成公开目录和 DataStore 草稿。
+6. 修复 SDK 路径后复测，播放器和页面进行中。
+7. Ubuntu PATH 没有 sdkmanager，改用 ANDROID_HOME 下命令行工具绝对路径。
+8. [首次预检](https://github.com/yann359/Unora/actions/runs/53287377493) 退出 127，未编译。未新增模拟器、接口和真机授权测试。
+9. 用 git rev-parse --show-toplevel 定位根目录，独立工作树无。工具和产物置于相邻 ../.tools/and、../outputs/android，均不提交。
+10. 在根目录修复 .github/workflows/android-native.yml 并继续开发。
+
 ## 2027-01-02 · Android 阶段二 · 原生桥接
 
 1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
