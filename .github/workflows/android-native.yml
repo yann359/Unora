@@ -47,5 +47,55 @@ jobs:
         run: |
           go test ./backend
           ./native.sh
-      - name: Check dependency resolution
-        run: ./gradlew :app:checkReleaseAarMetadata
+      - name: Test, assemble and verify signed test APKs
+        run: |
+          ./gradlew testDebugUnitTest assembleRelease --stacktrace
+          python3 package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Unora-Android-APKs
+          path: android/dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 60
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install universal APK and test real playback
+        uses: reactivecircus/android-emulator-runner@v2
+        timeout-minutes: 12
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: cd android && python3 -u smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Unora-Android-Review
+          path: |
+            android/review/*.png
+            android/app/build/test-results/testDebugUnitTest/*.xml
+          retention-days: 60
+  prerelease:
+    if: startsWith(github.ref, 'refs/tags/android-v') && vars.ANDROID_PRERELEASE == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Unora-Android-APKs
+          path: dist
+      - name: Publish explicitly enabled Android prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --generate-notes --notes 'Android 测试签名。跨构建证书可能不同，请先备份。'

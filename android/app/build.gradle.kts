@@ -34,7 +34,12 @@ android {
         keepDebugSymbols += "**/libunora.so"
     }
     // CI creates a disposable test key. Keep the APK non-debuggable.
-    buildTypes.named("release") { signingConfig = signingConfigs.getByName("debug") }
+    buildTypes.named("release") {
+        signingConfig = signingConfigs.getByName("debug")
+        isMinifyEnabled = true
+        isShrinkResources = true
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"),"proguard-rules.pro")
+    }
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.10.01"))
@@ -48,7 +53,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.google.zxing:core:3.5.3")
-    implementation("androidx.mediarouter:mediarouter:1.8.1")
+
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.media3:media3-session:1.8.0")

@@ -1,5 +1,31 @@
 # Unora 开发交接
 
+## 2027-01-02 · Android 阶段五 · 首轮 APK 验收
+
+1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
+2. feature/android-native，02c5335（SDK 定位）同步。android/app、脚本、Android 工作流和进度在本地待提交。
+3. android/ 原生 Compose → JNI → Go NativeClientRequest 和 NativePlaybackAsset，单个 Media3 服务。保留 iOS、签名和现有用户资料。
+4. 编译签名两个 APK 并以真实系统界面验证。
+5. Profile 已接入内存会话、备份、设置与许可。CI 验包、摘要、Android 15 模拟器操作与截图脚本就绪。
+6. 等待签名包、模拟器和 lint。
+7. AGP 9 本工程仅注册 testDebugUnitTest，已改用该任务，另行编译 Release。
+8. 本机 Debug 与 Release Kotlin 编译、5 项 JVM 测试、Python 与 YAML 语法通过。暂无新增接口或设备证据，真人授权未测。
+9. 用 git rev-parse --show-toplevel 定位根目录，独立工作树无。工具和产物置于相邻 ../.tools/and、../outputs/android，均不提交。
+10. 在分支推送后检查 Actions 的 build 及 Review，不打标签。
+
+## 2027-01-02 · Android 阶段四 · 媒体和界面
+
+1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。
+2. feature/android-native，02c5335（定位 SDK）已推送，android/app/src 内新 Kotlin 文件、单测和本记录未提交。
+3. android/ 原生 Compose → JNI → Go NativeClientRequest 和 NativePlaybackAsset，单个 Media3 服务。保留 iOS、签名和现有用户资料。
+4. 服务独占播放器，恢复队列后保持暂停，支持真实时间轴。
+5. Catalog、Library、MusicModel、PlaybackService、MainActivity、Browse、Lyrics、Player 及 TestLyrics 已写入，使用 MediaStore 和 DataStore，不外发账号。
+6. 设置和授权界面、测试、打包和模拟器待做。
+7. 首次本机增量编译早于 MainActivity，出现未解析入口，待补全并复测。
+8. [Ubuntu 预检](https://github.com/yann359/Unora/actions/runs/53287555747) Go、四架构、许可、依赖通过，尚无 APK。接口沿用阶段二，模拟器、真机授权未测。
+9. 用 git rev-parse --show-toplevel 定位根目录，独立工作树无。工具和产物置于相邻 ../.tools/and、../outputs/android，均不提交。
+10. 完成 Profile 与 Options，运行 Gradle testReleaseUnitTest，添加模拟器操作脚本。
+
 ## 2027-01-02 · Android 阶段三 · Ubuntu 环境
 
 1. Android 1.0.0 Build 1 测试版，iOS Latest 1.3.0 Build 122，测试版 1.5.0 Build 133。

@@ -9,3 +9,6 @@ local.properties
 *.so
 .idea/
 captures/
+review/
+dist/
+__pycache__/
